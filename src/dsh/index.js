@@ -569,6 +569,10 @@ class Runtime {
             episodes: result.episodes ?? [],
             appraisal: result.appraisal ?? fallback.appraisal,
             scene: result.scene ?? null,
+            // 透传模型原始输出：不然 last-extract 里 raw 永远是 null，没法判断
+            // 是模型没给，还是给了被这里丢弃
+            raw: result.raw ?? null,
+            failed: result.failed === true,
           }
         } catch (error) {
           this.logger?.warn?.('[companion] hybrid extraction failed: ' + (error?.message ?? error))

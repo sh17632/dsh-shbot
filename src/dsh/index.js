@@ -21,7 +21,7 @@ import { pickAnchors, renderAnchors } from '../core/associate.js'
 import { LENGTH_CAPS, buildJudgePrompt, normalizeDecision, parseJudge, renderDecision, withAskGuard } from '../core/judge.js'
 import { applySceneChanges, detectScene, migrateScene, renderScene, sceneHint } from '../core/scene.js'
 import { buildAnalyzerPrompt, describeChange, parseAnalysis, validateChanges } from '../core/analyzer.js'
-import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, renderGapBlock } from '../core/reconcile.js'
+import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, pickGapStrategy, renderGapBlock, renderShortGapNote } from '../core/reconcile.js'
 import { collectDiagnostics } from './diagnostics.js'
 
 // 插件仓库根目录（src/dsh/index.js -> ../..），用于读版本号
@@ -856,6 +856,56 @@ class Runtime {
     let decision = null
     const sceneFile = path.join(this.root, this.config.character.id, 'scene.json')
     let scene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? null)
+
+    // 空白时间对齐：2~20 分钟只加一行，>= 20 分钟才调模型。
+    // 失败一律退化成「什么都不加」，绝不影响正常回复。
+    let gapBlock = ''
+    try {
+      const reconcileCfg = this.config.reconcile ?? {}
+      if (reconcileCfg.enabled) {
+        const turnLog = (this.chatLog?.length ? this.chatLog : (await readJson(path.join(this.root, this.config.character.id, 'chat-log.json')).catch(() => null))) ?? []
+        const lastTwo = turnLog.slice(-2).map((turn) => Date.parse(turn?.at ?? '')).filter((ms) => Number.isFinite(ms))
+        const previousGapMs = lastTwo.length === 2 ? Math.max(0, lastTwo[1] - lastTwo[0]) : null
+        const strategy = pickGapStrategy({
+          gapMs,
+          previousGapMs,
+          isSessionStart: !this.lastAssistantAt,
+        })
+        if (strategy === 'short') {
+          gapBlock = renderShortGapNote({ gapMs })
+        } else if (strategy === 'reconcile' && this.complete) {
+          const chatTail = turnLog.slice(-(reconcileCfg.chatTurns ?? 6)).map((turn) => `他：${turn.user}\n她：${turn.her}`)
+          const prompt = buildGapPrompt({
+            nowMs: now,
+            lastTurnAtMs: lastAt ?? null,
+            scene,
+            chatTail,
+            mode: this.config.time?.mode === 'narrative' ? 'narrative' : 'real',
+          })
+          const raw = await this.complete({
+            system: RECONCILE_SYSTEM,
+            user: prompt,
+            maxTokens: reconcileCfg.maxTokens ?? 2000,
+            timeoutMs: reconcileCfg.timeoutMs ?? 20000,
+          })
+          const parsed = parseGapResult(raw)
+          const decision = decideReconcile({ parsed })
+          gapBlock = renderGapBlock({ gapMs, scene, parsed, decision })
+          void writeJson(path.join(this.root, this.config.character.id, 'last-reconcile.json'), {
+            at: new Date(now).toISOString(),
+            gapMs,
+            gapText,
+            raw: String(raw ?? '').slice(0, 4000),
+            parsed,
+            decision,
+            block: gapBlock,
+          }).catch(() => {})
+        }
+      }
+    } catch {
+      gapBlock = ''
+    }
+
     // 在不在同一空间：优先用 analyzer 上一轮的判断，其次才回落到关键词
     const guessedScene = scene.together === true ? 'together'
       : scene.together === false ? 'remote'
@@ -975,7 +1025,15 @@ class Runtime {
       nowMs: now,
     })
 
-    this.text = composed.text
+    // 对齐器给出的 [时间] 块插在 [现在] 前面：先说明隔了多久，再说现在在哪
+    let injectionText = composed.text
+    if (gapBlock) {
+      injectionText = /^\[现在\]/m.test(injectionText)
+        ? injectionText.replace(/^\[现在\]/m, `${gapBlock}\n[现在]`)
+        : `${injectionText}\n${gapBlock}`
+    }
+
+    this.text = injectionText
     this.typing.set(String(payload?.agent?.id ?? 'unknown'), Date.now())
     for (const [key, at] of this.typing) {
       if (Date.now() - at > 60000) this.typing.delete(key)
@@ -992,7 +1050,7 @@ class Runtime {
     void writeJson(path.join(this.root, this.config.character.id, 'last-injection.json'), {
       at: new Date(now).toISOString(),
       tokens: composed.tokens,
-      text: composed.text,
+      text: injectionText,
     }).catch(() => {})
 
     // 使用计数用于后续排序；失败不影响本轮

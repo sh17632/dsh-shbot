@@ -34,6 +34,7 @@ const RULES = [
   '- **certainGone=true**：能确定「人已经不在上次那个地方」，但不知道去了哪（比如吃面不可能持续两个半小时）。这时 place/activity 留空，用 possible 写可能去哪。',
   '- possible 写 1~3 个可能状态，每个是 {"place":"在哪","activity":"在做什么"}；只知道大概方向就只写 place。',
   '- 不要编剧情：只推「必然发生的」，不推「可能发生的选择」，比如不要推测去吃了夜宵。',
+  '- 如果 [在场] 里有多个人，先想清楚他们还在不在场：说了「送某人回家」，那人很可能已经不在。',
   '- note 里不要写具体小时数（容易算错），只说理由，比如「吃面不会持续这么久」。',
   '- 拿不准就宁可 low 或 none，不要 high。',
 ]
@@ -48,6 +49,8 @@ const RULES = [
  */
 export function buildGapPrompt({ nowMs, lastTurnAtMs = null, scene = null, chatTail = [], anchors = [], mode = 'real' } = {}) {
   const gapMs = lastTurnAtMs ? Math.max(0, nowMs - lastTurnAtMs) : null
+  const together = scene?.together !== false
+  const present = (Array.isArray(scene?.present) ? scene.present : []).map((name) => String(name ?? '').trim()).filter(Boolean)
   const current = scene?.activity ? `在${scene.place || '某处'}，${scene.activity}` : (scene?.place ? `在${scene.place}` : '不知道')
   const nextList = Array.isArray(scene?.next) ? scene.next.filter(Boolean) : []
   const anchorList = (Array.isArray(anchors) ? anchors : []).map((item) => String(item ?? '').trim()).filter(Boolean).slice(0, 4)
@@ -55,7 +58,9 @@ export function buildGapPrompt({ nowMs, lastTurnAtMs = null, scene = null, chatT
   const lines = [
     `[现在] ${formatClock(nowMs)}`,
     `[上次说话] ${lastTurnAtMs ? formatClock(lastTurnAtMs) : '没有记录'}（距现在 ${formatGap(gapMs)}）`,
-    `[上次状态] ${current}`,
+    present.length ? `[在场] ${present.join('、')}` : '',
+    // 分开时，场景记的是她这边的情况，他在哪本来就不知道
+    together ? `[上次状态] ${current}` : `[上次状态] ${current}（她这边；他当时在哪你不知道）`,
     nextList.length ? `[未完成计划] ${nextList.join('；')}` : '[未完成计划] 无',
     // 记忆里的绝对时刻（「五点半那场，片长两小时」）——没有它就只能靠常识蒙
     anchorList.length ? `[已知时间锚]\n${anchorList.map((item) => `- ${item}`).join('\n')}` : '',
@@ -324,15 +329,15 @@ export function renderGapBlock({ gapMs = null, scene = null, parsed = null, deci
   const lines = [`- 距上一条：${formatGap(gapMs)}`]
   const place = scene?.place ? `在${scene.place}` : ''
   const activity = scene?.activity ?? ''
-  if (place || activity) lines.push(`- 上次：${[place, activity].filter(Boolean).join('，')}`)
+  const together = scene?.together !== false
+  const sceneLabel = together ? '上次' : '上次（她这边）'
+  if (place || activity) lines.push(`- ${sceneLabel}：${[place, activity].filter(Boolean).join('，')}`)
   const nextList = Array.isArray(scene?.next) ? scene.next.filter(Boolean) : []
   if (nextList.length) lines.push(`- 原计划：${nextList.join('；')}`)
 
   const possible = describePossible(parsed?.possible)
 
   // 在一起时，那段时间她也在场：不能问「你在哪」，要顺着接下去
-  const together = scene?.together !== false
-
   if (together) {
     if (decision?.inject === 'gone' || decision?.inject === 'uncertain') {
       lines.push('- 你们当时是在一起的，这中间你也经历了，别问他「你在哪」「你回去了吗」')

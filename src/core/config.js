@@ -175,10 +175,10 @@ export const DEFAULTS = {
   // 空白时间对齐器（归纳器 B 部分）。
   // 目前只通过 RPC / 设置页手动跑，不在主线里运行：等测试稳定再接进 agent/pre-step。
   reconcile: {
-    // 接进主线后才用得上；现在无论真假都不跑
-    enabled: false,
-    // 只在影子模式跑：算出结果写日志，不改场景也不注入
-    shadow: true,
+    // 已接入 agent/pre-step：2~20 分钟只加一行，>= 20 分钟调模型推演
+    enabled: true,
+    // shadow 仅作说明：当前走真实注入（不是影子）
+    shadow: false,
     // 空档 < 2 分钟什么都不做；2~20 分钟只补一句「不确定」；≥ 20 分钟才调模型
     minMinutes: 2,
     gapMinutes: 20,

@@ -41,10 +41,21 @@ test('对齐器：叙事模式要求不要硬推', () => {
 })
 
 test('对齐器：解析带围栏的 JSON', () => {
-  const parsed = parseGapResult('```json\n{"confidence":"low","options":["还在影院","已经到家"],"note":"说不准"}\n```')
+  const parsed = parseGapResult('```json\n{"confidence":"low","possible":[{"place":"还在影院"},{"place":"已经到家"}],"note":"说不准"}\n```')
   assert.equal(parsed.confidence, 'low')
-  assert.deepEqual(parsed.options, ['还在影院', '已经到家'])
+  assert.deepEqual(parsed.possible, [{ place: '还在影院', activity: '' }, { place: '已经到家', activity: '' }])
   assert.equal(parsed.note, '说不准')
+})
+
+test('对齐器：possible 里的纯文本也兼容', () => {
+  const parsed = parseGapResult('{"confidence":"low","possible":["还在影院","已经到家"]}')
+  assert.deepEqual(parsed.possible.map((item) => item.place), ['还在影院', '已经到家'])
+})
+
+test('对齐器：certainGone 只在明确 true 时成立', () => {
+  assert.equal(parseGapResult('{"confidence":"low","certainGone":true}').certainGone, true)
+  assert.equal(parseGapResult('{"confidence":"low","certainGone":"true"}').certainGone, false)
+  assert.equal(parseGapResult('{"confidence":"low"}').certainGone, false)
 })
 
 test('对齐器：置信度非法或缺字段一律降级成 none', () => {
@@ -59,32 +70,43 @@ test('对齐器：截断的 JSON 不抛错', () => {
 })
 
 test('对齐器：字段超长会被截断', () => {
-  const parsed = parseGapResult(JSON.stringify({ confidence: 'low', note: 'x'.repeat(200), options: ['1', '2', '3', '4'] }))
+  const parsed = parseGapResult(JSON.stringify({
+    confidence: 'low',
+    note: 'x'.repeat(200),
+    possible: [{ place: '1' }, { place: '2' }, { place: '3' }, { place: '4' }],
+  }))
   assert.equal(parsed.note.length, 80)
-  assert.equal(parsed.options.length, 3)
+  assert.equal(parsed.possible.length, 3)
 })
 
 test('对齐器：唯一可能才允许动场景', () => {
-  const decision = decideReconcile({ parsed: { confidence: 'high', place: '家', activity: '到家了', clearNext: ['看电影'], options: [], note: '' } })
+  const decision = decideReconcile({ parsed: { confidence: 'high', place: '家', activity: '到家了', clearNext: ['看电影'], possible: [], certainGone: false, note: '' } })
   assert.deepEqual(decision.advance, { place: '家', activity: '到家了', clearNext: ['看电影'] })
   assert.equal(decision.inject, null)
 })
 
 test('对齐器：多个可能时不许改场景，只能注入不确定', () => {
-  const decision = decideReconcile({ parsed: { confidence: 'low', place: '', activity: '', clearNext: [], options: ['还在影院', '已经到家'], note: '' } })
+  const decision = decideReconcile({ parsed: { confidence: 'low', place: '', activity: '', clearNext: [], possible: [{ place: '还在影院' }, { place: '已经到家' }], certainGone: false, note: '' } })
   assert.equal(decision.advance, null)
   assert.equal(decision.inject, 'uncertain')
 })
 
+test('对齐器：确定离开原地时单独成一档，只说肯定不在，不编去哪', () => {
+  const decision = decideReconcile({ parsed: { confidence: 'low', place: '', activity: '', clearNext: [], possible: [{ place: '家' }, { place: '附近' }], certainGone: true, note: '' } })
+  assert.equal(decision.advance, null)
+  assert.equal(decision.inject, 'gone')
+  assert.equal(decision.reason, 'certain-gone')
+})
+
 test('对齐器：说了 high 却没有任何落地字段，等于没结论', () => {
-  const decision = decideReconcile({ parsed: { confidence: 'high', place: '', activity: '', clearNext: [], options: [], note: '' } })
+  const decision = decideReconcile({ parsed: { confidence: 'high', place: '', activity: '', clearNext: [], possible: [], certainGone: false, note: '' } })
   assert.equal(decision.advance, null)
   assert.equal(decision.inject, 'gap-only')
   assert.equal(decision.reason, 'high-without-patch')
 })
 
 test('对齐器：推不出时只报间隔，不动场景', () => {
-  const decision = decideReconcile({ parsed: { confidence: 'none', place: '', activity: '', clearNext: [], options: [], note: '' } })
+  const decision = decideReconcile({ parsed: { confidence: 'none', place: '', activity: '', clearNext: [], possible: [], certainGone: false, note: '' } })
   assert.equal(decision.advance, null)
   assert.equal(decision.inject, 'gap-only')
 })
@@ -99,13 +121,26 @@ test('对齐器：不确定时注入要写明无法确定，并让她问', () =>
   const block = renderGapBlock({
     gapMs: NOW - LAST,
     scene: { place: '电影院八号厅', activity: '看电影', next: ['打车回家'] },
-    parsed: { confidence: 'low', options: ['还在影院', '已经到家'], place: '', activity: '', clearNext: [], note: '' },
+    parsed: { confidence: 'low', possible: [{ place: '还在影院' }, { place: '已经到家' }], place: '', activity: '', clearNext: [], certainGone: false, note: '' },
     decision: { advance: null, inject: 'uncertain' },
   })
   assert.match(block, /3 小时前/)
   assert.match(block, /电影院八号厅/)
   assert.match(block, /无法确定/)
+  assert.match(block, /还在影院，也可能已经到家/)
   assert.match(block, /不要替他决定/)
+})
+
+test('对齐器：确定走了时注入「肯定不在」，但不编去了哪', () => {
+  const block = renderGapBlock({
+    gapMs: NOW - LAST,
+    scene: { place: '楼下面馆', activity: '吃面', next: [] },
+    parsed: { confidence: 'low', possible: [{ place: '家' }, { place: '附近' }], place: '', activity: '', clearNext: [], certainGone: true, note: '' },
+    decision: { advance: null, inject: 'gone' },
+  })
+  assert.match(block, /肯定已经不在楼下面馆/)
+  assert.match(block, /可能家，也可能附近/)
+  assert.match(block, /别替他编/)
 })
 
 test('对齐器：只有间隔时不写地点猜测', () => {

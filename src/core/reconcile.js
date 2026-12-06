@@ -25,9 +25,11 @@ export const RECONCILE_SYSTEM = SYSTEM
 const RULES = [
   '- 你的任务是判断：从「上次说话」到「现在」这段时间里，他和她的状态可能变成了什么。',
   '- 不要说「大概」「也许」这种修饰，用 confidence 字段表达把握。',
-  '- confidence=high 只用在**唯一可能**的情况：店明确的打烊时间过了、电影必然散场、跨夜到第二天早上。',
+  '- confidence=high 只用在**唯一可能**的情况：店明确的打烊时间过了、片长给定且必然散场、跨夜到第二天早上。',
   '- confidence=low 用在有 2~3 个说得通的可能时：可能还在原地，也可能已经回家。',
   '- confidence=none 用在完全没有线索时。',
+  '- **certainGone=true**：能确定「人已经不在上次那个地方」，但不知道去了哪（比如吃面不可能持续两个半小时）。这时 place/activity 留空，用 possible 写可能去哪。',
+  '- possible 写 1~3 个可能状态，每个是 {"place":"在哪","activity":"在做什么"}；只知道大概方向就只写 place。',
   '- 不要编剧情：只推「必然发生的」，不推「可能发生的选择」，比如不要推测去吃了夜宵。',
   '- clearNext 只填**已经确定做完**的计划（比如电影散了，「看电影」就算做完）。',
   '- 拿不准就宁可 low 或 none，不要 high。',
@@ -37,27 +39,30 @@ const RULES = [
  * 构建对齐器提示词。
  * @param {{
  *   nowMs: number, lastTurnAtMs: number|null,
- *   scene: object|null, chatTail?: string[],
+ *   scene: object|null, chatTail?: string[], anchors?: string[],
  *   mode?: 'real'|'narrative',
  * }} input
  */
-export function buildGapPrompt({ nowMs, lastTurnAtMs = null, scene = null, chatTail = [], mode = 'real' } = {}) {
+export function buildGapPrompt({ nowMs, lastTurnAtMs = null, scene = null, chatTail = [], anchors = [], mode = 'real' } = {}) {
   const gapMs = lastTurnAtMs ? Math.max(0, nowMs - lastTurnAtMs) : null
   const current = scene?.activity ? `在${scene.place || '某处'}，${scene.activity}` : (scene?.place ? `在${scene.place}` : '不知道')
   const nextList = Array.isArray(scene?.next) ? scene.next.filter(Boolean) : []
+  const anchorList = (Array.isArray(anchors) ? anchors : []).map((item) => String(item ?? '').trim()).filter(Boolean).slice(0, 4)
 
   const lines = [
     `[现在] ${formatClock(nowMs)}`,
     `[上次说话] ${lastTurnAtMs ? formatClock(lastTurnAtMs) : '没有记录'}（距现在 ${formatGap(gapMs)}）`,
     `[上次状态] ${current}`,
     nextList.length ? `[未完成计划] ${nextList.join('；')}` : '[未完成计划] 无',
+    // 记忆里的绝对时刻（「五点半那场，片长两小时」）——没有它就只能靠常识蒙
+    anchorList.length ? `[已知时间锚]\n${anchorList.map((item) => `- ${item}`).join('\n')}` : '',
     mode === 'narrative'
       ? '[时间模式] 叙事模式：只要不是必然发生的，就不要推进，留给对话决定'
       : '[时间模式] 真实时钟：到点必然发生的事必须推出来',
     chatTail.length ? `[中间之前的对话片段]\n${chatTail.join('\n')}` : '',
     '',
     '输出 JSON：',
-    '{"confidence":"high|low|none","place":"","activity":"","clearNext":[],"options":["可能之一","可能之二"],"note":"一句话"}',
+    '{"confidence":"high|low|none","certainGone":false,"place":"","activity":"","clearNext":[],"possible":[{"place":"","activity":""}],"note":"一句话"}',
     '',
     '规则：',
     ...RULES,
@@ -94,6 +99,23 @@ function asList(value, max = MAX_ITEMS) {
     .slice(0, max)
 }
 
+/** 可能状态：接受 {place, activity} 对象，也接受纯文本（退化成 place）。 */
+function asPossible(value, max = MAX_ITEMS) {
+  if (!Array.isArray(value)) return []
+  const out = []
+  for (const item of value) {
+    if (item && typeof item === 'object') {
+      const place = asText(item.place)
+      const activity = asText(item.activity)
+      if (place || activity) out.push({ place, activity })
+    } else if (typeof item === 'string' && item.trim()) {
+      out.push({ place: item.trim().slice(0, MAX_TEXT), activity: '' })
+    }
+    if (out.length >= max) break
+  }
+  return out
+}
+
 function parseJson(raw) {
   let text = String(raw ?? '').trim()
   if (!text) return null
@@ -124,13 +146,15 @@ export function parseGapResult(raw) {
     place: asText(data.place),
     activity: asText(data.activity),
     clearNext: asList(data.clearNext),
-    options: asList(data.options),
+    // possible = 可能的状态；options 是旧字段，兼容成同一份数据
+    possible: asPossible(data.possible ?? data.options),
+    certainGone: data.certainGone === true,
     note: asText(data.note, 80),
   }
 }
 
 /**
- * 决策：把解析结果翻译成「要不要动场景、要不要注入不确定性」。
+ * 决策：把解析结果翻译成「要不要动场景、要不要注入可能性」。
  * 这是纯函数，也是单测的重点——模型判断得对不对另说，这里的行为必须稳定。
  */
 export function decideReconcile({ parsed } = {}) {
@@ -148,14 +172,31 @@ export function decideReconcile({ parsed } = {}) {
     }
     return { advance, inject: null, reason: 'confident' }
   }
+  // 确定不在原地，但不知道去了哪：不改场景，只说「肯定走了」+ 可能性
+  if (parsed.certainGone) {
+    return { advance: null, inject: 'gone', reason: 'certain-gone' }
+  }
   if (parsed.confidence === 'low') {
-    return { advance: null, inject: 'uncertain', reason: parsed.options.length ? 'ambiguous' : 'ambiguous-no-options' }
+    return {
+      advance: null,
+      inject: 'uncertain',
+      reason: parsed.possible.length ? 'ambiguous' : 'ambiguous-no-options',
+    }
   }
   return { advance: null, inject: 'gap-only', reason: 'unknown' }
 }
 
+function describePossible(possible) {
+  const list = (Array.isArray(possible) ? possible : [])
+    .map((item) => [item.place, item.activity].filter(Boolean).join('，'))
+    .filter(Boolean)
+  if (list.length === 0) return ''
+  if (list.length === 1) return list[0]
+  return list.join('，也可能')
+}
+
 /**
- * 渲染注入里的 [时间] 块。advance 为 null 时只描述间隔，不描述地点。
+ * 渲染注入里的 [时间] 块。advance 为 null 时只描述间隔与可能性，不写死地点。
  * @param {{ gapMs: number|null, scene: object|null, parsed: object, decision: object }} input
  */
 export function renderGapBlock({ gapMs = null, scene = null, parsed = null, decision = null } = {}) {
@@ -166,9 +207,14 @@ export function renderGapBlock({ gapMs = null, scene = null, parsed = null, deci
   const nextList = Array.isArray(scene?.next) ? scene.next.filter(Boolean) : []
   if (nextList.length) lines.push(`- 原计划：${nextList.join('；')}`)
 
-  if (decision?.inject === 'uncertain') {
-    const options = parsed?.options?.length ? parsed.options.join('，或者') : '可能还在原地，也可能已经走了'
-    lines.push(`- 中间没有对话，无法确定现在在哪儿：${options}`)
+  const possible = describePossible(parsed?.possible)
+
+  if (decision?.inject === 'gone') {
+    lines.push(`- 中间没有对话，但肯定已经不在${scene?.place || '原来的地方'}了`)
+    if (possible) lines.push(`- 可能${possible}`)
+    lines.push('- 他具体在哪你不知道，别替他编')
+  } else if (decision?.inject === 'uncertain') {
+    lines.push(possible ? `- 中间没有对话，无法确定现在在哪儿：可能${possible}` : '- 中间没有对话，无法确定现在在哪儿')
     lines.push('- 拿不准就问一句，不要替他决定')
   } else if (decision?.inject === 'gap-only') {
     lines.push('- 中间没有对话，只知道隔了这么久')

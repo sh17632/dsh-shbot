@@ -129,6 +129,32 @@ export function renderShortGapNote({ gapMs = null } = {}) {
   return `- 距上一条：${formatGap(gapMs)}（中间没有对话，状态可能没变，以他说的为准）`
 }
 
+/**
+ * 主动提议：隔得久了，她可以按**已经说好的计划**主动提一句下一步。
+ *
+ * 两个前提，缺一不可：
+ *   1. 空档够久（默认 ≥ 20 分钟），正常聊天不打扰
+ *   2. next 里确实有还没做的事——提议只能来自计划，不能凭空想
+ *
+ * 限制：现在 scene 是「共同场景」，没有「她在哪 / 你在哪」的区分，
+ * 所以她只能提，不能自己先走。
+ */
+export function buildInitiativeHint({
+  gapMs = null,
+  next = [],
+  alreadyProposed = [],
+  reconcileAfterMs = 20 * 60_000,
+} = {}) {
+  if (gapMs === null || gapMs === undefined) return ''
+  if (Math.max(0, Number(gapMs) || 0) < reconcileAfterMs) return ''
+  const done = new Set((Array.isArray(alreadyProposed) ? alreadyProposed : []).map((item) => String(item ?? '').trim()))
+  const pending = (Array.isArray(next) ? next : [])
+    .map((item) => String(item ?? '').trim())
+    .filter((item) => item && !done.has(item))
+  if (pending.length === 0) return ''
+  return `- 计划里还有「${pending[0]}」没做；你可以主动提一句下一步（等他一起，别自己先走）`
+}
+
 function asText(value, max = MAX_TEXT) {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
 }
@@ -261,5 +287,10 @@ export function renderGapBlock({ gapMs = null, scene = null, parsed = null, deci
   } else if (decision?.inject === 'gap-only') {
     lines.push('- 中间没有对话，只知道隔了这么久')
   }
+
+  // 隔得久又有没做完的计划时，允许她主动提一句（只提，不自己走）
+  const initiative = buildInitiativeHint({ gapMs, next: nextList })
+  if (initiative) lines.push(initiative)
+
   return lines.join('\n')
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   buildGapPrompt,
+  buildInitiativeHint,
   decideReconcile,
   formatGap,
   parseGapResult,
@@ -191,4 +192,40 @@ test('空档分档：短空档只加一行提示，不替换原场景', () => {
   assert.doesNotMatch(note, /肯定/)
   assert.doesNotMatch(note, /已经不在/)
   assert.doesNotMatch(note, /地点|正在|接下来/)
+})
+
+test('主动提议：隔得久 + 有计划才提，且只按计划提', () => {
+  const hint = buildInitiativeHint({ gapMs: 3 * 3_600_000, next: ['打车回家', '去河边走一圈'] })
+  assert.match(hint, /打车回家/)
+  assert.match(hint, /主动提一句/)
+  assert.match(hint, /别自己先走/)
+})
+
+test('主动提议：没计划就不提', () => {
+  assert.equal(buildInitiativeHint({ gapMs: 3 * 3_600_000, next: [] }), '')
+  assert.equal(buildInitiativeHint({ gapMs: 3 * 3_600_000, next: null }), '')
+})
+
+test('主动提议：空档不够就不提', () => {
+  assert.equal(buildInitiativeHint({ gapMs: 5 * 60_000, next: ['打车回家'] }), '')
+  assert.equal(buildInitiativeHint({ gapMs: null, next: ['打车回家'] }), '')
+})
+
+test('主动提议：提过的计划不再提', () => {
+  assert.equal(
+    buildInitiativeHint({ gapMs: 3 * 3_600_000, next: ['打车回家'], alreadyProposed: ['打车回家'] }),
+    '',
+  )
+})
+
+test('主动提议：接在 [时间] 块末尾', () => {
+  const block = renderGapBlock({
+    gapMs: 3 * 3_600_000,
+    scene: { place: '电影院八号厅', activity: '看电影', next: ['打车回家'] },
+    parsed: { confidence: 'low', possible: [{ place: '家' }], place: '', activity: '', clearNext: [], certainGone: true, note: '' },
+    decision: { advance: null, inject: 'gone' },
+  })
+  assert.match(block, /别替他编/)
+  assert.match(block, /计划里还有「打车回家」没做/)
+  assert.ok(block.trimEnd().split('\n').at(-1).includes('别自己先走'))
 })

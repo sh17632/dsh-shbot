@@ -183,8 +183,8 @@ export const DEFAULTS = {
     minMinutes: 2,
     gapMinutes: 20,
     timeoutMs: 12000,
-    // 推理类模型的 reasoning 也算在 maxTokens 里
-    maxTokens: 1200,
+    // 推理类模型的 reasoning 也算在 maxTokens 里；1200 时实测有 2/8 返回空正文
+    maxTokens: 2000,
     // 给对齐器看的最近对话轮数
     chatTurns: 6,
   },

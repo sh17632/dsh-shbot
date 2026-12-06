@@ -122,7 +122,7 @@ export const DEFAULTS = {
     ],
     llm: {
       system: '你是记忆抽取器。只输出 JSON，不要解释。',
-      prompt: '从下面这段对话里抽取值得长期记住的信息。只输出 JSON：\n{"relations":[{"text":"她跟某某是什么关系","value":"朋友|恋人|同事|亲属","entities":["对方是谁"],"importance":0.8,"explicit":false}],"commitments":[{"text":"约定","importance":0.8}],"episodes":[{"text":"这件事","importance":0.4}]}\n规则：\n- 只抽关系、约定、事件这三类。\n- 稳定属性（喜好、习惯、拥有物、职业、住处、口味）不在这里抽，设定层负责，不要输出。\n- 描述她与某人的关系时，value 写关系类型，entities 写对方是谁；\n- 只抽她自己和别人的关系。用户的同事、用户朋友的亲戚这类「用户和别人」的关系不属于她，不要抽。\n- 只有对话明确陈述关系变化时才 explicit:true；举例、玩笑、转述别人的话不算；\n- 关系没变就不要重复抽取。\n没有就返回空数组。\n用户：{user}\n她的回复：{context}',
+      prompt: '从下面这段对话里抽取值得长期记住的信息。只输出 JSON：\n{"relations":[{"text":"她跟某某是什么关系","value":"朋友|恋人|同事|亲属","entities":["对方是谁"],"importance":0.8,"explicit":false}],"commitments":[{"text":"约定","importance":0.8}],"episodes":[{"text":"这件事","importance":0.4}]}\n规则：\n- 只抽关系、约定、事件这三类。\n- 稳定属性（喜好、习惯、拥有物、职业、住处、口味）不在这里抽，设定层负责，不要输出。\n- 事件（episodes）用「她」和「你」来写，像她自己回想；不要写「用户」「两人」「对方」。\n- 描述她与某人的关系时，value 写关系类型，entities 写对方是谁；\n- 只抽她自己和别人的关系。用户的同事、用户朋友的亲戚这类「用户和别人」的关系不属于她，不要抽。\n- 只有对话明确陈述关系变化时才 explicit:true；举例、玩笑、转述别人的话不算；\n- 关系没变就不要重复抽取。\n没有就返回空数组。\n用户：{user}\n她的回复：{context}',
       model: '',
     },
   },
@@ -226,7 +226,9 @@ export const DEFAULTS = {
 
   retrieval: {
     topK: 8,
-    budgetTokens: 320,
+    // 与 injection.maxTokens 配合：固定块（状态/发送方式/规则）会吃掉约 250，
+    // 记忆能拿到的 = 注入预算 - 固定块，所以这两个数要一起调
+    budgetTokens: 400,
     candidateLimit: 20,
     pinnedImportance: 0.95,
     pinnedLimit: 12,
@@ -300,7 +302,8 @@ export const DEFAULTS = {
 
   injection: {
     order: 400,
-    maxTokens: 380,
+    // 380 时固定块吃掉 247，只剩 133 给记忆，检索选 8 条实际只渲染得下 1 条
+    maxTokens: 640,
     sections: [
       { id: 'facts', title: '[她记得]', kinds: ['fact'], limit: 6, order: 'score' },
       { id: 'recent', title: '[最近]', kinds: ['episode'], limit: 4, order: 'score' },

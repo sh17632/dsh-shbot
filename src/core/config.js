@@ -182,7 +182,8 @@ export const DEFAULTS = {
     // 空档 < 2 分钟什么都不做；2~20 分钟只补一句「不确定」；≥ 20 分钟才调模型
     minMinutes: 2,
     gapMinutes: 20,
-    timeoutMs: 12000,
+    // 实测有一次 11.1 秒返回空正文，超时给宽一点
+    timeoutMs: 20000,
     // 推理类模型的 reasoning 也算在 maxTokens 里；1200 时实测有 2/8 返回空正文
     maxTokens: 2000,
     // 给对齐器看的最近对话轮数

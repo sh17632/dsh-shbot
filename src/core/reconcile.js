@@ -292,9 +292,11 @@ export function decideReconcile({ parsed } = {}) {
 function phraseOf(item) {
   const place = String(item?.place ?? '').trim()
   const activity = String(item?.activity ?? '').trim()
+  // 「家里」和「家」算同一处，别因为一个字差别就拼出「在家里已到家休息」
+  const bare = place.replace(/[里中内外上下附近边]$/u, '')
   if (activity && place) {
-    // activity 里已经提到地点，就别再前缀一遍
-    return activity.includes(place) ? activity : `在${place}${activity}`
+    if (activity.includes(place) || (bare && activity.includes(bare))) return activity
+    return `在${place}${activity}`
   }
   if (activity) return activity
   if (!place) return ''
@@ -303,7 +305,8 @@ function phraseOf(item) {
 }
 
 function describePossible(possible) {
-  const list = (Array.isArray(possible) ? possible : []).map(phraseOf).filter(Boolean)
+  // 最多描述两条：三条会拼成一句很长的串，读起来累
+  const list = (Array.isArray(possible) ? possible : []).map(phraseOf).filter(Boolean).slice(0, 2)
   if (list.length === 0) return ''
   if (list.length === 1) return list[0]
   return list.join('，也可能')

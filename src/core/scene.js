@@ -4,6 +4,10 @@
  * 只做兜底：判断器给出 scene 时以判断器为准；
  * 判断器失败或拿不准时，用最近几轮的字面线索补一下。
  */
+import { jaccard } from './tokenize.js'
+
+// 「接下来」最多留几条；超了按先后顺序截断
+const MAX_NEXT = 3
 
 const TOGETHER = /(摸|抱|亲|旁边|身边|过来|躺|靠|这儿|这里|面前|怀里|拉着|牵手|贴)/
 
@@ -68,6 +72,38 @@ export function normalizeNext(next) {
   return text ? [text] : []
 }
 
+/** 两条计划说的是不是同一件事：包含关系或词面高度重合。 */
+function samePlan(a, b) {
+  const left = String(a ?? '').trim()
+  const right = String(b ?? '').trim()
+  if (!left || !right) return false
+  if (left === right) return true
+  if (left.includes(right) || right.includes(left)) return true
+  return jaccard(left, right) >= 0.4
+}
+
+/**
+ * 合并计划：新的优先，旧的只要没被提到就保留。
+ *
+ * 保守原则——宁可留一条可能过期的，也不要再丢一条长线的
+ * （「回家」被「看电影」冲掉过）。过期项靠后续事件或对齐器清理。
+ */
+export function mergeNext(previous, incoming) {
+  const merged = []
+  for (const item of Array.isArray(incoming) ? incoming : []) {
+    const text = String(item ?? '').trim()
+    if (!text) continue
+    if (merged.some((existing) => samePlan(existing, text))) continue
+    merged.push(text)
+  }
+  for (const item of normalizeNext(previous)) {
+    if (merged.length >= MAX_NEXT) break
+    if (merged.some((existing) => samePlan(existing, item))) continue
+    merged.push(item)
+  }
+  return merged.slice(0, MAX_NEXT)
+}
+
 /** 把旧格式（situation 字符串 / next 字符串）迁移成新格式。 */
 export function migrateScene(raw) {
   const scene = raw && typeof raw === 'object' ? raw : {}
@@ -97,7 +133,8 @@ function timeSuffix(since, nowMs) {
  *
  * - join / leave 不动 since：人进出不等于情境换了
  * - move / activity 重置 since，但**不再清空「接下来」**：换个地方不等于计划作废
- * - intent 是**完整路线**（用「；」分隔），整体替换；空字符串表示清空
+ * - intent 是**完整路线**（用「；」分隔）；新的优先，旧的没被提到就保留，最多 3 条；
+ *   空字符串表示清空
  */
 export function applySceneChanges(previous, changes, nowMs = Date.now(), { protect = [] } = {}) {
   const before = migrateScene(previous)
@@ -147,11 +184,16 @@ export function applySceneChanges(previous, changes, nowMs = Date.now(), { prote
         break
       }
       case 'intent': {
-        // 完整路线，用「；」分隔；空字符串表示清空
+        // 新计划（可能整条路线，用「；」分隔）+ 旧计划里没被提到、也没被替换的项一起保留。
+        // 之前是整体替换，长线计划会被短线挤掉（「回家」被「看电影」冲掉过）。
+        // 空字符串表示全部清空。
         const text = String(change.text ?? '').trim()
-        next = text
-          ? text.split(/[；;]/).map((item) => item.trim()).filter(Boolean).slice(0, 4)
-          : []
+        if (!text) {
+          next = []
+        } else {
+          const incoming = text.split(/[；;]/).map((item) => item.trim()).filter(Boolean)
+          next = mergeNext(next, incoming)
+        }
         applied.push(change)
         break
       }

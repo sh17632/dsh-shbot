@@ -72,16 +72,29 @@ test('场景变化：move 不再清空「接下来」', () => {
   assert.deepEqual(result.scene.next, ['准备去买奶茶'])
 })
 
-test('场景变化：intent 是完整路线，整体替换并按「；」拆分', () => {
+test('场景变化：intent 是完整路线，按「；」拆分', () => {
   const base = { place: '展馆', present: ['千问'], activity: '看展', next: ['回展厅把那半层看完'], since: Date.now() }
   const result = applySceneChanges(base, [{ type: 'intent', text: '回展厅补完；江边拍照；公园转转' }], Date.now())
   assert.deepEqual(result.scene.next, ['回展厅补完', '江边拍照', '公园转转'])
 })
 
-test('场景变化：intent 替换而不是追加，旧计划不会残留', () => {
-  const base = { place: '展馆', present: ['千问'], next: ['旧计划'], since: Date.now() }
-  const result = applySceneChanges(base, [{ type: 'intent', text: '新计划' }], Date.now())
-  assert.deepEqual(result.scene.next, ['新计划'])
+test('场景变化：新计划不覆盖旧的长线计划', () => {
+  const base = { place: '影院', present: ['千问'], next: ['打车回家'], since: Date.now() }
+  const result = applySceneChanges(base, [{ type: 'intent', text: '看电影' }], Date.now())
+  // 「回家」没被新计划提到，要留着，否则长线计划会被短线挤掉
+  assert.deepEqual(result.scene.next, ['看电影', '打车回家'])
+})
+
+test('场景变化：同一件事不重复保留', () => {
+  const base = { place: '影院', present: ['千问'], next: ['打车回家'], since: Date.now() }
+  const result = applySceneChanges(base, [{ type: 'intent', text: '打车回家' }], Date.now())
+  assert.deepEqual(result.scene.next, ['打车回家'])
+})
+
+test('场景变化：合并后最多 3 条，新的优先', () => {
+  const base = { place: '展馆', present: ['千问'], next: ['旧一', '旧二', '旧三'], since: Date.now() }
+  const result = applySceneChanges(base, [{ type: 'intent', text: '新一；新二' }], Date.now())
+  assert.deepEqual(result.scene.next, ['新一', '新二', '旧一'])
 })
 
 test('场景变化：intent 空字符串清空所有计划', () => {

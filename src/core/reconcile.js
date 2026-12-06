@@ -296,6 +296,10 @@ function phraseOf(item) {
   const bare = place.replace(/[里中内外上下附近边]$/u, '')
   if (activity && place) {
     if (activity.includes(place) || (bare && activity.includes(bare))) return activity
+    // 反过来：地点里已经包含了这件事（「送大肥鱼回家的路上」+「送大肥鱼回家」）
+    if (place.includes(activity)) return /^(在|还|已|刚|正|仍)/.test(place) ? place : `在${place}`
+    // 拼起来太长就别硬拼，activity 通常信息量更大
+    if (place.length + activity.length >= 12) return activity
     return `在${place}${activity}`
   }
   if (activity) return activity

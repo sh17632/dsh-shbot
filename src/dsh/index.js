@@ -875,13 +875,13 @@ class Runtime {
           gapBlock = renderShortGapNote({ gapMs })
         } else if (strategy === 'reconcile' && this.complete) {
           const chatTail = turnLog.slice(-(reconcileCfg.chatTurns ?? 6)).map((turn) => `他：${turn.user}\n她：${turn.her}`)
-          const prompt = buildGapPrompt({
-            nowMs: now,
+          const prompt = buildGapPrompt({            nowMs: now,
             lastTurnAtMs: lastAt ?? null,
             scene,
             chatTail,
             mode: this.config.time?.mode === 'narrative' ? 'narrative' : 'real',
           })
+          const startedAt = Date.now()
           const raw = await this.complete({
             system: RECONCILE_SYSTEM,
             user: prompt,
@@ -890,11 +890,14 @@ class Runtime {
           })
           const parsed = parseGapResult(raw)
           const decision = decideReconcile({ parsed })
-          gapBlock = renderGapBlock({ gapMs, scene, parsed, decision })
+          // 解析失败 / 空返回：什么都不注入。否则会渲染出半截块
+          // （只有「计划过期」没有「不确定在哪儿」），比不加还糟。
+          gapBlock = parsed ? renderGapBlock({ gapMs, scene, parsed, decision }) : ''
           void writeJson(path.join(this.root, this.config.character.id, 'last-reconcile.json'), {
             at: new Date(now).toISOString(),
             gapMs,
             gapText,
+            ms: Date.now() - startedAt,
             raw: String(raw ?? '').slice(0, 4000),
             parsed,
             decision,

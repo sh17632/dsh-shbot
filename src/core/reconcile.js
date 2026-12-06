@@ -146,6 +146,7 @@ export function buildInitiativeHint({
   clearNext = [],
   possible = [],
   alreadyProposed = [],
+  together = true,
   reconcileAfterMs = 20 * 60_000,
   // 超过这个时长，原计划视为「大概率已经做过」
   expireAfterMs = 60 * 60_000,
@@ -166,13 +167,19 @@ export function buildInitiativeHint({
 
   if (gap >= expireAfterMs) {
     // 计划过期：别再问旧计划，改成顺着现状起话题
+    if (together) {
+      // 在一起时，可能的状态上面已经写过一次了，这里不重复
+      return '- 这几个小时里，原计划大概已经做过了，别再问他这个；自然地把话往下带'
+    }
     return likely
       ? `- 这几个小时里，原计划大概已经做过了，别再问他这个；他现在更可能在${likely}，顺着这个问一句，把话往下带`
       : '- 这几个小时里，原计划大概已经做过了，别再问他这个；顺着他的情况问一句，把话往下带'
   }
 
   if (pending.length === 0) return ''
-  return `- 计划里还有「${pending[0]}」没做；你可以主动提一句下一步（等他一起，别自己先走）`
+  return together
+    ? `- 计划里还有「${pending[0]}」没做；你可以主动提一句下一步，自然地带他去做`
+    : `- 计划里还有「${pending[0]}」没做；你可以主动提一句下一步（等他一起，别自己先走）`
 }
 
 function asText(value, max = MAX_TEXT) {
@@ -297,7 +304,19 @@ export function renderGapBlock({ gapMs = null, scene = null, parsed = null, deci
 
   const possible = describePossible(parsed?.possible)
 
-  if (decision?.inject === 'gone') {
+  // 在一起时，那段时间她也在场：不能问「你在哪」，要顺着接下去
+  const together = scene?.together !== false
+
+  if (together) {
+    if (decision?.inject === 'gone' || decision?.inject === 'uncertain') {
+      lines.push('- 你们当时是在一起的，这中间你也经历了，别问他「你在哪」「你回去了吗」')
+      lines.push(possible
+        ? `- 现在大概${possible}；顺着这个往下说，他说得不一样就跟着改`
+        : '- 顺着最可能的发展往下说，他说得不一样就跟着改')
+    } else if (decision?.inject === 'gap-only') {
+      lines.push('- 中间没有对话，你们一直在一起，接着往下说就行')
+    }
+  } else if (decision?.inject === 'gone') {
     lines.push(`- 中间没有对话，但肯定已经不在${scene?.place || '原来的地方'}了`)
     if (possible) lines.push(`- 可能${possible}`)
     lines.push('- 他具体在哪你不知道，别替他编')
@@ -314,6 +333,7 @@ export function renderGapBlock({ gapMs = null, scene = null, parsed = null, deci
     next: nextList,
     clearNext: parsed?.clearNext,
     possible: parsed?.possible,
+    together,
   })
   if (initiative) lines.push(initiative)
 

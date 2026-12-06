@@ -123,7 +123,7 @@ test('对齐器：解析失败不许改任何东西', () => {
 test('对齐器：不确定时注入要写明无法确定，并让她问', () => {
   const block = renderGapBlock({
     gapMs: NOW - LAST,
-    scene: { place: '电影院八号厅', activity: '看电影', next: ['打车回家'] },
+    scene: { place: '电影院八号厅', activity: '看电影', next: ['打车回家'], together: false },
     parsed: { confidence: 'low', possible: [{ place: '还在影院' }, { place: '已经到家' }], place: '', activity: '', clearNext: [], certainGone: false, note: '' },
     decision: { advance: null, inject: 'uncertain' },
   })
@@ -137,7 +137,7 @@ test('对齐器：不确定时注入要写明无法确定，并让她问', () =>
 test('对齐器：确定走了时注入「肯定不在」，但不编去了哪', () => {
   const block = renderGapBlock({
     gapMs: NOW - LAST,
-    scene: { place: '楼下面馆', activity: '吃面', next: [] },
+    scene: { place: '楼下面馆', activity: '吃面', next: [], together: false },
     parsed: { confidence: 'low', possible: [{ place: '家' }, { place: '附近' }], place: '', activity: '', clearNext: [], certainGone: true, note: '' },
     decision: { advance: null, inject: 'gone' },
   })
@@ -149,7 +149,7 @@ test('对齐器：确定走了时注入「肯定不在」，但不编去了哪',
 test('对齐器：只有间隔时不写地点猜测', () => {
   const block = renderGapBlock({
     gapMs: NOW - LAST,
-    scene: { place: '家', activity: '待着', next: [] },
+    scene: { place: '家', activity: '待着', next: [], together: false },
     parsed: { confidence: 'none', options: [], place: '', activity: '', clearNext: [], note: '' },
     decision: { advance: null, inject: 'gap-only' },
   })
@@ -195,10 +195,12 @@ test('空档分档：短空档只加一行提示，不替换原场景', () => {
 })
 
 test('主动提议：空档不大时提议下一步', () => {
-  const hint = buildInitiativeHint({ gapMs: 30 * 60_000, next: ['打车回家', '去河边走一圈'] })
-  assert.match(hint, /打车回家/)
-  assert.match(hint, /主动提一句/)
-  assert.match(hint, /别自己先走/)
+  const together = buildInitiativeHint({ gapMs: 30 * 60_000, next: ['打车回家', '去河边走一圈'] })
+  assert.match(together, /打车回家/)
+  assert.match(together, /主动提一句/)
+  assert.match(together, /带他去做/)
+  const apart = buildInitiativeHint({ gapMs: 30 * 60_000, next: ['打车回家'], together: false })
+  assert.match(apart, /别自己先走/)
 })
 
 test('主动提议：隔太久了，计划多半已过期，不许再问旧计划', () => {
@@ -209,14 +211,23 @@ test('主动提议：隔太久了，计划多半已过期，不许再问旧计�
 })
 
 test('主动提议：计划过期时顺着可能的状态起话题', () => {
-  const hint = buildInitiativeHint({
+  const apart = buildInitiativeHint({
     gapMs: 3 * 3_600_000,
     next: ['打车回家'],
     possible: [{ place: '家', activity: '休息' }, { place: '外面' }],
+    together: false,
   })
-  assert.match(hint, /更可能在/)
-  assert.match(hint, /家/)
-  assert.match(hint, /把话往下带/)
+  assert.match(apart, /更可能在/)
+  assert.match(apart, /家/)
+  assert.match(apart, /把话往下带/)
+  // 在一起时不重复可能状态（上面已经写过一次）
+  const together = buildInitiativeHint({
+    gapMs: 3 * 3_600_000,
+    next: ['打车回家'],
+    possible: [{ place: '家' }],
+  })
+  assert.doesNotMatch(together, /更可能在/)
+  assert.match(together, /自然地把话往下带/)
 })
 
 test('主动提议：被判定已完成的计划不再提', () => {
@@ -249,7 +260,7 @@ test('主动提议：提过的计划不再提', () => {
 test('主动提议：接在 [时间] 块末尾', () => {
   const block = renderGapBlock({
     gapMs: 3 * 3_600_000,
-    scene: { place: '电影院八号厅', activity: '看电影', next: ['打车回家'] },
+    scene: { place: '电影院八号厅', activity: '看电影', next: ['打车回家'], together: false },
     parsed: { confidence: 'low', possible: [{ place: '家' }], place: '', activity: '', clearNext: [], certainGone: true, note: '' },
     decision: { advance: null, inject: 'gone' },
   })

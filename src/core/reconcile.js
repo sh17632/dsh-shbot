@@ -89,19 +89,36 @@ function formatClock(ms) {
 
 /**
  * 按空档长短决定走哪条路：
- *   none      < 2 分钟   什么都不做（刚聊过）
- *   short     2~20 分钟  不调模型，只补一句「不确定」
- *   reconcile ≥ 20 分钟  调对齐器推演
+ *   none      < 2 分钟，或这是「连续对话里的停顿」（上一轮之前也在聊）
+ *   short     2~20 分钟且确实断过，只加一行提示，不调模型
+ *   reconcile ≥ 20 分钟，调对齐器推演
  *
- * 短空档不调模型是有意的：实测 12 分钟就被判成「已经进屋换鞋」，
- * 而电梯上楼十几分钟完全正常——这种量级的推断不如直接承认没把握。
+ * 为什么要看 previousGapMs：连续聊天时每句之间本来就有几分钟间隔，
+ * 那种停顿不需要提示「中间没有对话」，否则每轮都在说废话。
+ * 只有「上一轮之前也已经断过」才算真的空白。
+ *
+ * 实测 12 分钟空档被模型判成「已经进屋换鞋」——电梯上楼十几分钟完全正常，
+ * 这种量级的推断不如直接承认没把握，所以短空档不调模型。
  */
-export function pickGapStrategy({ gapMs = null, shortBelowMs = 2 * 60_000, reconcileAfterMs = 20 * 60_000 } = {}) {
+export function pickGapStrategy({
+  gapMs = null,
+  previousGapMs = null,
+  isSessionStart = false,
+  shortBelowMs = 2 * 60_000,
+  reconcileAfterMs = 20 * 60_000,
+  // 上一轮之前的间隔小于这个值，就认为在连续对话中
+  activeWindowMs = 5 * 60_000,
+} = {}) {
   if (gapMs === null || gapMs === undefined) return 'none'
   const value = Math.max(0, Number(gapMs) || 0)
   if (value < shortBelowMs) return 'none'
-  if (value < reconcileAfterMs) return 'short'
-  return 'reconcile'
+  if (value >= reconcileAfterMs) return 'reconcile'
+  // 2~20 分钟：只有「真的断过」才提示
+  const wasActive = !isSessionStart
+    && previousGapMs !== null && previousGapMs !== undefined
+    && Number(previousGapMs) < activeWindowMs
+  if (wasActive) return 'none'
+  return 'short'
 }
 
 /**

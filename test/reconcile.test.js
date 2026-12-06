@@ -156,15 +156,29 @@ test('对齐器：只有间隔时不写地点猜测', () => {
   assert.doesNotMatch(block, /无法确定/)
 })
 
-test('空档分档：<2 分钟不管，2~20 分钟只补一句，≥20 分钟才调模型', () => {
+test('空档分档：<2 分钟不管，≥20 分钟调模型', () => {
   assert.equal(pickGapStrategy({ gapMs: null }), 'none')
   assert.equal(pickGapStrategy({ gapMs: 30_000 }), 'none')
   assert.equal(pickGapStrategy({ gapMs: 2 * 60_000 - 1 }), 'none')
-  assert.equal(pickGapStrategy({ gapMs: 2 * 60_000 }), 'short')
-  assert.equal(pickGapStrategy({ gapMs: 12 * 60_000 }), 'short')
-  assert.equal(pickGapStrategy({ gapMs: 20 * 60_000 - 1 }), 'short')
   assert.equal(pickGapStrategy({ gapMs: 20 * 60_000 }), 'reconcile')
   assert.equal(pickGapStrategy({ gapMs: 150 * 60_000 }), 'reconcile')
+})
+
+test('空档分档：连续对话里的停顿不加提示', () => {
+  // 一直在聊（上一轮之前只隔 40 秒），这次隔了 12 分钟——只是慢了一下
+  assert.equal(pickGapStrategy({ gapMs: 12 * 60_000, previousGapMs: 40_000 }), 'none')
+  assert.equal(pickGapStrategy({ gapMs: 19 * 60_000, previousGapMs: 4 * 60_000 }), 'none')
+})
+
+test('空档分档：真的断过才加提示', () => {
+  // 上次聊完就散了（上一轮之前也隔了很久），这次回来隔了 12 分钟
+  assert.equal(pickGapStrategy({ gapMs: 12 * 60_000, previousGapMs: 40 * 60_000 }), 'short')
+  assert.equal(pickGapStrategy({ gapMs: 12 * 60_000, previousGapMs: null }), 'short')
+  assert.equal(pickGapStrategy({ gapMs: 12 * 60_000, isSessionStart: true, previousGapMs: 40_000 }), 'short')
+})
+
+test('空档分档：超长空档不受 previousGap 影响', () => {
+  assert.equal(pickGapStrategy({ gapMs: 3 * 3_600_000, previousGapMs: 30_000 }), 'reconcile')
 })
 
 test('空档分档：短空档只加一行提示，不替换原场景', () => {

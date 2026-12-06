@@ -101,6 +101,13 @@ test('对齐器：确定离开原地时单独成一档，只说肯定不在，�
   assert.equal(decision.reason, 'certain-gone')
 })
 
+test('对齐器：只有 clearNext、没有地点时不许推进（防编造闭馆删计划）', () => {
+  const decision = decideReconcile({ parsed: { confidence: 'high', place: '', activity: '', clearNext: ['看展'], possible: [], certainGone: true, note: '' } })
+  assert.equal(decision.advance, null)
+  assert.equal(decision.inject, 'gap-only')
+  assert.equal(decision.reason, 'clear-without-move')
+})
+
 test('对齐器：说了 high 却没有任何落地字段，等于没结论', () => {
   const decision = decideReconcile({ parsed: { confidence: 'high', place: '', activity: '', clearNext: [], possible: [], certainGone: false, note: '' } })
   assert.equal(decision.advance, null)

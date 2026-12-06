@@ -25,13 +25,15 @@ export const RECONCILE_SYSTEM = SYSTEM
 const RULES = [
   '- 你的任务是判断：从「上次说话」到「现在」这段时间里，他和她的状态可能变成了什么。',
   '- 不要说「大概」「也许」这种修饰，用 confidence 字段表达把握。',
-  '- confidence=high 只用在**唯一可能**的情况：店明确的打烊时间过了、片长给定且必然散场、跨夜到第二天早上。',
+  '- confidence=high 只用在**唯一可能**的情况：片长给定且必然散场、跨夜到第二天早上。',
   '- confidence=low 用在有 2~3 个说得通的可能时：可能还在原地，也可能已经回家。',
   '- confidence=none 用在完全没有线索时。',
+  '- **没有 [已知时间锚] 时，不许说「已闭馆」「已打烊」「已关门」「已下班」**——那是编出来的事实。',
+  '  只能写「大概已经结束了」「应该不会待这么久」，而且不许据此删计划。',
+  '- clearNext 只填**已经确定做完**的计划（片长和开场时间都给了、或者对话里明说结束了）。',
   '- **certainGone=true**：能确定「人已经不在上次那个地方」，但不知道去了哪（比如吃面不可能持续两个半小时）。这时 place/activity 留空，用 possible 写可能去哪。',
   '- possible 写 1~3 个可能状态，每个是 {"place":"在哪","activity":"在做什么"}；只知道大概方向就只写 place。',
   '- 不要编剧情：只推「必然发生的」，不推「可能发生的选择」，比如不要推测去吃了夜宵。',
-  '- clearNext 只填**已经确定做完**的计划（比如电影散了，「看电影」就算做完）。',
   '- 拿不准就宁可 low 或 none，不要 high。',
 ]
 
@@ -262,11 +264,13 @@ export function decideReconcile({ parsed } = {}) {
     const advance = {}
     if (parsed.place) advance.place = parsed.place
     if (parsed.activity) advance.activity = parsed.activity
-    if (parsed.clearNext.length) advance.clearNext = parsed.clearNext
     if (Object.keys(advance).length === 0) {
-      // 说 high 却没给任何落地字段，等于没结论
-      return { advance: null, inject: 'gap-only', reason: 'high-without-patch' }
+      // 只有 clearNext、没有「人在哪」：不推进。
+      // 实测「展厅已过闭馆时间 → 删掉看展」就是纯靠编出来的营业时间，
+      // 删计划必须伴随「人确实到了别处」。
+      return { advance: null, inject: 'gap-only', reason: parsed.clearNext.length ? 'clear-without-move' : 'high-without-patch' }
     }
+    if (parsed.clearNext.length) advance.clearNext = parsed.clearNext
     return { advance, inject: null, reason: 'confident' }
   }
   // 确定不在原地，但不知道去了哪：不改场景，只说「肯定走了」+ 可能性

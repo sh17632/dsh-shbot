@@ -34,6 +34,7 @@ const RULES = [
   '- **certainGone=true**：能确定「人已经不在上次那个地方」，但不知道去了哪（比如吃面不可能持续两个半小时）。这时 place/activity 留空，用 possible 写可能去哪。',
   '- possible 写 1~3 个可能状态，每个是 {"place":"在哪","activity":"在做什么"}；只知道大概方向就只写 place。',
   '- 不要编剧情：只推「必然发生的」，不推「可能发生的选择」，比如不要推测去吃了夜宵。',
+  '- note 里不要写具体小时数（容易算错），只说理由，比如「吃面不会持续这么久」。',
   '- 拿不准就宁可 low 或 none，不要 high。',
 ]
 
@@ -176,7 +177,7 @@ export function buildInitiativeHint({
       return '- 这几个小时里，原计划大概已经做过了，别再问他这个；自然地把话往下带'
     }
     return likely
-      ? `- 这几个小时里，原计划大概已经做过了，别再问他这个；他现在更可能在${likely}，顺着这个问一句，把话往下带`
+      ? `- 这几个小时里，原计划大概已经做过了，别再问他这个；他现在大概${likely}，顺着这个问一句，把话往下带`
       : '- 这几个小时里，原计划大概已经做过了，别再问他这个；顺着他的情况问一句，把话往下带'
   }
 
@@ -287,10 +288,22 @@ export function decideReconcile({ parsed } = {}) {
   return { advance: null, inject: 'gap-only', reason: 'unknown' }
 }
 
+/** 把一条可能状态拼成人话：避免「家，已到家休息」这种重复。 */
+function phraseOf(item) {
+  const place = String(item?.place ?? '').trim()
+  const activity = String(item?.activity ?? '').trim()
+  if (activity && place) {
+    // activity 里已经提到地点，就别再前缀一遍
+    return activity.includes(place) ? activity : `在${place}${activity}`
+  }
+  if (activity) return activity
+  if (!place) return ''
+  // 「还在影院」「已经到家」这种自带方位的，不再加「在」
+  return /^(在|还|已|刚|正|仍)/.test(place) ? place : `在${place}`
+}
+
 function describePossible(possible) {
-  const list = (Array.isArray(possible) ? possible : [])
-    .map((item) => [item.place, item.activity].filter(Boolean).join('，'))
-    .filter(Boolean)
+  const list = (Array.isArray(possible) ? possible : []).map(phraseOf).filter(Boolean)
   if (list.length === 0) return ''
   if (list.length === 1) return list[0]
   return list.join('，也可能')

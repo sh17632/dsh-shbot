@@ -149,7 +149,7 @@ test('对齐器：确定走了时注入「肯定不在」，但不编去了哪',
     decision: { advance: null, inject: 'gone' },
   })
   assert.match(block, /肯定已经不在楼下面馆/)
-  assert.match(block, /可能家，也可能附近/)
+  assert.match(block, /可能在家，也可能在附近/)
   assert.match(block, /别替他编/)
 })
 
@@ -224,7 +224,7 @@ test('主动提议：计划过期时顺着可能的状态起话题', () => {
     possible: [{ place: '家', activity: '休息' }, { place: '外面' }],
     together: false,
   })
-  assert.match(apart, /更可能在/)
+  assert.match(apart, /大概/)
   assert.match(apart, /家/)
   assert.match(apart, /把话往下带/)
   // 在一起时不重复可能状态（上面已经写过一次）

@@ -130,27 +130,47 @@ export function renderShortGapNote({ gapMs = null } = {}) {
 }
 
 /**
- * 主动提议：隔得久了，她可以按**已经说好的计划**主动提一句下一步。
+ * 主动提议：隔得久了，她该往前推一格——但**不能提已经过期的计划**。
  *
- * 两个前提，缺一不可：
- *   1. 空档够久（默认 ≥ 20 分钟），正常聊天不打扰
- *   2. next 里确实有还没做的事——提议只能来自计划，不能凭空想
+ * 分两种：
+ *   空档 20~60 分钟：计划还成立，提「下一步走不走」
+ *   空档 >= 60 分钟：计划大概率已经做完，再问「要不要打车」就蠢了；
+ *                    改成顺着「现在可能在的地方」起话题，把话往下带
  *
- * 限制：现在 scene 是「共同场景」，没有「她在哪 / 你在哪」的区分，
- * 所以她只能提，不能自己先走。
+ * 提议只能来自计划或对齐器给出的可能状态，不能凭空想。
+ * 限制：scene 是共同场景，没有「她在哪 / 你在哪」的区分，所以她只能提，不能自己先走。
  */
 export function buildInitiativeHint({
   gapMs = null,
   next = [],
+  clearNext = [],
+  possible = [],
   alreadyProposed = [],
   reconcileAfterMs = 20 * 60_000,
+  // 超过这个时长，原计划视为「大概率已经做过」
+  expireAfterMs = 60 * 60_000,
 } = {}) {
   if (gapMs === null || gapMs === undefined) return ''
-  if (Math.max(0, Number(gapMs) || 0) < reconcileAfterMs) return ''
-  const done = new Set((Array.isArray(alreadyProposed) ? alreadyProposed : []).map((item) => String(item ?? '').trim()))
+  const gap = Math.max(0, Number(gapMs) || 0)
+  if (gap < reconcileAfterMs) return ''
+
+  const done = new Set(
+    [...(Array.isArray(clearNext) ? clearNext : []), ...(Array.isArray(alreadyProposed) ? alreadyProposed : [])]
+      .map((item) => String(item ?? '').trim())
+      .filter(Boolean),
+  )
   const pending = (Array.isArray(next) ? next : [])
     .map((item) => String(item ?? '').trim())
     .filter((item) => item && !done.has(item))
+  const likely = describePossible(possible)
+
+  if (gap >= expireAfterMs) {
+    // 计划过期：别再问旧计划，改成顺着现状起话题
+    return likely
+      ? `- 这几个小时里，原计划大概已经做过了，别再问他这个；他现在更可能在${likely}，顺着这个问一句，把话往下带`
+      : '- 这几个小时里，原计划大概已经做过了，别再问他这个；顺着他的情况问一句，把话往下带'
+  }
+
   if (pending.length === 0) return ''
   return `- 计划里还有「${pending[0]}」没做；你可以主动提一句下一步（等他一起，别自己先走）`
 }
@@ -288,8 +308,13 @@ export function renderGapBlock({ gapMs = null, scene = null, parsed = null, deci
     lines.push('- 中间没有对话，只知道隔了这么久')
   }
 
-  // 隔得久又有没做完的计划时，允许她主动提一句（只提，不自己走）
-  const initiative = buildInitiativeHint({ gapMs, next: nextList })
+  // 隔得久又有计划时，允许她往前推一格（计划过期就改成顺着现状起话题）
+  const initiative = buildInitiativeHint({
+    gapMs,
+    next: nextList,
+    clearNext: parsed?.clearNext,
+    possible: parsed?.possible,
+  })
   if (initiative) lines.push(initiative)
 
   return lines.join('\n')

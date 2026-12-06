@@ -6,7 +6,9 @@ import {
   decideReconcile,
   formatGap,
   parseGapResult,
+  pickGapStrategy,
   renderGapBlock,
+  renderShortGapNote,
 } from '../src/core/reconcile.js'
 
 const NOW = new Date('2026-12-06T22:19:00+08:00').getTime()
@@ -152,4 +154,27 @@ test('对齐器：只有间隔时不写地点猜测', () => {
   })
   assert.match(block, /只知道隔了这么久/)
   assert.doesNotMatch(block, /无法确定/)
+})
+
+test('空档分档：<2 分钟不管，2~20 分钟只补一句，≥20 分钟才调模型', () => {
+  assert.equal(pickGapStrategy({ gapMs: null }), 'none')
+  assert.equal(pickGapStrategy({ gapMs: 30_000 }), 'none')
+  assert.equal(pickGapStrategy({ gapMs: 2 * 60_000 - 1 }), 'none')
+  assert.equal(pickGapStrategy({ gapMs: 2 * 60_000 }), 'short')
+  assert.equal(pickGapStrategy({ gapMs: 12 * 60_000 }), 'short')
+  assert.equal(pickGapStrategy({ gapMs: 20 * 60_000 - 1 }), 'short')
+  assert.equal(pickGapStrategy({ gapMs: 20 * 60_000 }), 'reconcile')
+  assert.equal(pickGapStrategy({ gapMs: 150 * 60_000 }), 'reconcile')
+})
+
+test('空档分档：短空档只加一行提示，不替换原场景', () => {
+  const note = renderShortGapNote({ gapMs: 12 * 60_000 })
+  assert.match(note, /12 分钟前/)
+  assert.match(note, /中间没有对话/)
+  assert.match(note, /以他说的为准/)
+  // 只是一行；不猜地点、不宣称离开
+  assert.equal(note.split('\n').length, 1)
+  assert.doesNotMatch(note, /肯定/)
+  assert.doesNotMatch(note, /已经不在/)
+  assert.doesNotMatch(note, /地点|正在|接下来/)
 })

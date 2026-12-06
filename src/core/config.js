@@ -179,6 +179,8 @@ export const DEFAULTS = {
     enabled: false,
     // 只在影子模式跑：算出结果写日志，不改场景也不注入
     shadow: true,
+    // 空档 < 2 分钟什么都不做；2~20 分钟只补一句「不确定」；≥ 20 分钟才调模型
+    minMinutes: 2,
     gapMinutes: 20,
     timeoutMs: 12000,
     // 推理类模型的 reasoning 也算在 maxTokens 里

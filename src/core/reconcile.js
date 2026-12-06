@@ -87,6 +87,31 @@ function formatClock(ms) {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+/**
+ * 按空档长短决定走哪条路：
+ *   none      < 2 分钟   什么都不做（刚聊过）
+ *   short     2~20 分钟  不调模型，只补一句「不确定」
+ *   reconcile ≥ 20 分钟  调对齐器推演
+ *
+ * 短空档不调模型是有意的：实测 12 分钟就被判成「已经进屋换鞋」，
+ * 而电梯上楼十几分钟完全正常——这种量级的推断不如直接承认没把握。
+ */
+export function pickGapStrategy({ gapMs = null, shortBelowMs = 2 * 60_000, reconcileAfterMs = 20 * 60_000 } = {}) {
+  if (gapMs === null || gapMs === undefined) return 'none'
+  const value = Math.max(0, Number(gapMs) || 0)
+  if (value < shortBelowMs) return 'none'
+  if (value < reconcileAfterMs) return 'short'
+  return 'reconcile'
+}
+
+/**
+ * 短空档的提示：**只加一行**，原来的场景（地点/正在/接下来）照旧保留。
+ * 放在 [现在] 块的最前面，用来提醒「这中间没有对话」。
+ */
+export function renderShortGapNote({ gapMs = null } = {}) {
+  return `- 距上一条：${formatGap(gapMs)}（中间没有对话，状态可能没变，以他说的为准）`
+}
+
 function asText(value, max = MAX_TEXT) {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
 }

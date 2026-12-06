@@ -243,6 +243,8 @@ test('主动提议：被判定已完成的计划不再提', () => {
 test('主动提议：没计划也不提', () => {
   assert.equal(buildInitiativeHint({ gapMs: 30 * 60_000, next: [] }), '')
   assert.equal(buildInitiativeHint({ gapMs: 30 * 60_000, next: null }), '')
+  // 长空档但本来就没计划：不能说「原计划大概已经做过了」
+  assert.equal(buildInitiativeHint({ gapMs: 3 * 3_600_000, next: [] }), '')
 })
 
 test('主动提议：空档不够就不提', () => {

@@ -166,6 +166,8 @@ export function buildInitiativeHint({
   const likely = describePossible(possible)
 
   if (gap >= expireAfterMs) {
+    // 本来就没有计划，就别说「原计划大概已经做过了」
+    if (!Array.isArray(next) || next.length === 0) return ''
     // 计划过期：别再问旧计划，改成顺着现状起话题
     if (together) {
       // 在一起时，可能的状态上面已经写过一次了，这里不重复

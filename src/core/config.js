@@ -172,6 +172,21 @@ export const DEFAULTS = {
     followupWindowMs: 30000,
   },
 
+  // 空白时间对齐器（归纳器 B 部分）。
+  // 目前只通过 RPC / 设置页手动跑，不在主线里运行：等测试稳定再接进 agent/pre-step。
+  reconcile: {
+    // 接进主线后才用得上；现在无论真假都不跑
+    enabled: false,
+    // 只在影子模式跑：算出结果写日志，不改场景也不注入
+    shadow: true,
+    gapMinutes: 20,
+    timeoutMs: 12000,
+    // 推理类模型的 reasoning 也算在 maxTokens 里
+    maxTokens: 1200,
+    // 给对齐器看的最近对话轮数
+    chatTurns: 6,
+  },
+
   messaging: {
     maxPartChars: 20,
     maxParts: 4,

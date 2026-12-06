@@ -639,6 +639,8 @@ window.__ModuleLoader__.load({
       const [filter, setFilter] = useState('all')
       const [q, setQ] = useState('')
       const [notice, setNotice] = useState('')
+      const [gapPreview, setGapPreview] = useState(null)
+      const [gapBusy, setGapBusy] = useState(false)
       const fileRef = useRef(null)
       const active = data.memories.filter((m) => !m.validTo)
       const pinnedCount = active.filter((m) => m.pinned).length
@@ -689,6 +691,17 @@ window.__ModuleLoader__.load({
                 },
               }, '导出'),
               h('button', {
+                className: 'cmp-btn', disabled: busy || gapBusy,
+                title: '空白时间对齐器预览：按当前场景 + 6 小时空档跑一次，只算不改',
+                onClick: async () => {
+                  setGapBusy(true)
+                  try {
+                    const value = await callApi('reconcile.preview', { gapMinutes: 360 })
+                    setGapPreview(value)
+                  } catch (error) { onError(error.message) } finally { setGapBusy(false) }
+                },
+              }, gapBusy ? '推算中…' : '时间对齐'),
+              h('button', {
                 className: 'cmp-btn', disabled: busy,
                 title: '导出诊断包：最近 50 轮对话 + 判断器 + 场景 + 各层日志，提 issue 时附上',
                 onClick: async () => {
@@ -721,6 +734,24 @@ window.__ModuleLoader__.load({
               }),
             ),
           ),
+          gapPreview ? h('div', {
+            style: {
+              marginBottom: 10, padding: 10, borderRadius: 8,
+              background: 'rgba(127,127,127,0.08)', fontSize: 12, lineHeight: 1.6,
+              whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+            },
+          },
+            h('div', { className: 'cmp-row', style: { justifyContent: 'space-between', marginBottom: 6 } },
+              h('span', null, `时间对齐预览 · 间隔 ${gapPreview.gapText ?? '—'} · 把握 ${gapPreview.parsed?.confidence ?? '无'} · ${gapPreview.ms ?? 0}ms`),
+              h('button', { className: 'cmp-btn', onClick: () => setGapPreview(null) }, '关闭'),
+            ),
+            h('div', null, gapPreview.ok
+              ? (gapPreview.decision?.advance
+                ? `会改场景 → ${JSON.stringify(gapPreview.decision.advance)}`
+                : `不改场景（${gapPreview.decision?.reason ?? '—'}）`)
+              : `没有结论：${gapPreview.error ?? '解析失败'}`),
+            gapPreview.block ? h('div', { style: { marginTop: 6, opacity: 0.85 } }, gapPreview.block) : null,
+          ) : null,
           h('div', { className: 'cmp-search-box' },
             h('input', {
               placeholder: '搜索正文 / 首字母（sj=手机）',

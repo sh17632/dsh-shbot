@@ -21,6 +21,7 @@ import { pickAnchors, renderAnchors } from '../core/associate.js'
 import { LENGTH_CAPS, buildJudgePrompt, normalizeDecision, parseJudge, renderDecision, withAskGuard } from '../core/judge.js'
 import { applySceneChanges, detectScene, migrateScene, renderScene, sceneHint } from '../core/scene.js'
 import { buildAnalyzerPrompt, describeChange, parseAnalysis, validateChanges } from '../core/analyzer.js'
+import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, renderGapBlock } from '../core/reconcile.js'
 import { collectDiagnostics } from './diagnostics.js'
 
 // 插件仓库根目录（src/dsh/index.js -> ../..），用于读版本号
@@ -1633,6 +1634,77 @@ class Runtime {
   }
 
 
+  /**
+   * 空白时间对齐器（归纳器 B 部分）的预览。**不改任何状态**。
+   *
+   * 现在只通过 RPC / 设置页手动调用，不在 agent/pre-step 里跑；
+   * 等这里跑稳了再接主线。
+   *
+   * @param {{ gapMinutes?: number, now?: number }} payload
+   */
+  async reconcilePreview({ gapMinutes = null, now = null } = {}) {
+    await this.load()
+    const cfg = this.config.reconcile ?? {}
+    const dir = path.join(this.root, this.config.character.id)
+    const nowMs = Number(now) || Date.now()
+    const scene = migrateScene((await readJson(path.join(dir, 'scene.json')).catch(() => null)) ?? null)
+
+    // 允许用 gapMinutes 伪造空档，测试时不用真等
+    const lastTurnAtMs = Number(gapMinutes) > 0
+      ? nowMs - Number(gapMinutes) * 60_000
+      : (this.lastAssistantAt ?? null)
+    const gapMs = lastTurnAtMs ? Math.max(0, nowMs - lastTurnAtMs) : null
+
+    const chatTail = (this.chatLog ?? [])
+      .slice(-(cfg.chatTurns ?? 6))
+      .map((turn) => `他：${turn.user}\n她：${turn.her}`)
+
+    const prompt = buildGapPrompt({
+      nowMs,
+      lastTurnAtMs,
+      scene,
+      chatTail,
+      mode: this.config.time?.mode === 'narrative' ? 'narrative' : 'real',
+    })
+
+    if (!this.complete) {
+      return { ok: false, reason: 'no-complete', gapMs, prompt }
+    }
+
+    const startedAt = Date.now()
+    let raw = ''
+    let error = null
+    try {
+      raw = await this.complete({
+        system: RECONCILE_SYSTEM,
+        user: prompt,
+        maxTokens: cfg.maxTokens ?? 1200,
+        timeoutMs: cfg.timeoutMs ?? 12000,
+      })
+    } catch (err) {
+      error = err?.message ?? String(err)
+    }
+    const ms = Date.now() - startedAt
+    const parsed = error ? null : parseGapResult(raw)
+    const decision = decideReconcile({ parsed })
+    const block = parsed ? renderGapBlock({ gapMs, scene, parsed, decision }) : ''
+
+    const report = {
+      at: new Date(nowMs).toISOString(),
+      gapMs,
+      gapText: formatGap(gapMs),
+      promptChars: prompt.length,
+      ms,
+      error,
+      raw: String(raw ?? '').slice(0, 4000),
+      parsed,
+      decision,
+      block,
+    }
+    await writeJson(path.join(dir, 'last-reconcile.json'), report).catch(() => {})
+    return { ok: !error && Boolean(parsed), ...report, prompt }
+  }
+
   async memoryExport() {
     await this.load()
     const records = this.store.all()
@@ -1845,6 +1917,9 @@ function createRpcHandler(runtime) {
             chatLimit: Number(payload?.chatLimit) || 50,
             logLimit: Number(payload?.logLimit) || 50,
           }))
+        case 'reconcile.preview':
+          // 空白时间对齐器预览：只算不改，用来在接主线之前观察稳定性
+          return rpcOk(await runtime.reconcilePreview(payload ?? {}))
         case 'memory.import':
           return rpcOk(await runtime.memoryImport(payload ?? {}))
         case 'memory.consolidate':

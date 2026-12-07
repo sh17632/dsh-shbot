@@ -51,6 +51,32 @@ export function createPlaceModule() {
       return block ? { block, placeId: hit.place.id, via: hit.via } : null
     },
 
+    /** 她描述/想象的空间细节：挂到当前所在地点 */
+    onPlaceDetails({ details = [], scene = null, places = [], nowMs = Date.now(), config = {} } = {}) {
+      if (config?.enabled === false) return null
+      const list = (Array.isArray(details) ? details : []).map((item) => String(item ?? '').trim()).filter(Boolean)
+      if (list.length === 0) return null
+      const currentName = String(scene?.place ?? scene?.herPlace ?? '').trim()
+      if (!currentName) return null
+      const current = findPlace(places, currentName)
+      if (!current) return null
+
+      const accepted = []
+      for (const text of list) {
+        const decision = decidePlaceFact({ place: current, fact: { text, origin: 'imagination' } })
+        if (decision.action !== 'write') continue
+        accepted.push({ text, origin: 'imagination', at: nowMs })
+      }
+      if (accepted.length === 0) return null
+      return {
+        writes: [{
+          type: 'update',
+          id: current.id,
+          place: mergePlace(current, { facts: accepted }, nowMs),
+        }],
+      }
+    },
+
     /** 场景变了：move / intent 里出现的地点，落成条目 */
     onSceneChanged({ changes = [], places = [], scene = null, nowMs = Date.now(), config = {} } = {}) {
       if (config?.enabled === false) return null

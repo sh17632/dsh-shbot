@@ -1599,6 +1599,27 @@ class Runtime {
         } catch {
           // 地点写失败不影响本轮
         }
+
+        // 地点模块：她这一轮想象的空间细节，挂到当前所在地点
+        try {
+          const details = analysis.parsed.placeDetails ?? []
+          if (details.length > 0) {
+            const places = this.store.all().filter((record) => record.kind === 'place')
+            const writes = await this.modules.placeDetails({
+              details,
+              scene: { place: sceneSnapshot(next.scene).herPlace },
+              places,
+              config: this.config.place ?? {},
+              nowMs: now,
+            })
+            for (const write of Array.isArray(writes) ? writes : []) {
+              if (write?.type === 'update' && write.id) await this.store.update(write.id, write.place)
+            }
+            if (writes?.length && this.store.flush) await this.store.flush()
+          }
+        } catch {
+          // 细节写失败不影响本轮
+        }
       }
 
       // 待确认的设定更新（保守规则：同关键词 + 换新措辞）

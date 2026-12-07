@@ -163,13 +163,17 @@ export const DEFAULTS = {
       '   说了要走但还没到，用 activity 写路上/出门；只有明确说「到了」才写 move。\n' +
       '   按所在世界的设定判断路程要多久；叙事里可以一句带过，但别把「打算走」直接写成「已经到」。\n' +
       '3) together：两人现在是否在同一个空间。true / false / null（拿不准给 null）。\n' +
+      '   placeDetails：这一轮她描述或想象了「当前这处空间」里的东西时，记下来，最多 3 条。\n' +
+      '   - 只收长期存在的东西：家具、摆设、房间布局、墙上或桌上放着什么\n' +
+      '   - 不收当下状态和评价：茶凉了、灯亮着、椅子太软、有点吵\n' +
+      '   - 一句话一条，不超过 20 字；没有就给空数组\n' +
       '4) run.canon：这一轮角色有没有说到关于自己世界的稳定信息（家庭、朋友、工作、经历、物件、喜好）。\n' +
       '   - 含糊但稳定的也算（“家里做生意”“不想多说”）→ true\n' +
       '   - 临时状态、关于用户的事、事件流水、玩笑假设 → false\n' +
       '   - 拿不准 → true\n' +
       '   - 用户这轮在问角色本人的事，就算只答了很短一句，也要 true\n' +
       '输出格式：\n' +
-      '{"emotion":{"delta":{"affection":0,"trust":0,"valence":0,"arousal":0,"dominance":0},"reason":"一句话"},"scene":{"changes":[]},"together":null,"run":{"canon":true}}\n' +
+      '{"emotion":{"delta":{"affection":0,"trust":0,"valence":0,"arousal":0,"dominance":0},"reason":"一句话"},"scene":{"changes":[]},"together":null,"placeDetails":[],"run":{"canon":true}}\n' +
       '[当前情绪] {emotion}\n' +
       '[当前场景] {scene}\n' +
       '[距上一条] {gap}\n' +

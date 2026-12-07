@@ -220,6 +220,25 @@ test('模块：确认过的地点不收新细节，只挂起', () => {
   assert.equal(out.writes, undefined)
 })
 
+test('模块：想象的空间细节挂到当前地点', () => {
+  const mod = createPlaceModule()
+  const study = normalizePlace({ name: '书房', refCount: 3 })
+  const out = mod.onPlaceDetails({
+    details: ['窗台上有一杯茶', '窗台上有一杯茶'],
+    scene: { place: '书房' },
+    places: [study],
+    config: {},
+  })
+  assert.equal(out.writes.length, 1)
+  assert.deepEqual(out.writes[0].place.facts.map((fact) => fact.text), ['窗台上有一杯茶'])
+})
+
+test('模块：当前地点不在库里就不收细节', () => {
+  const mod = createPlaceModule()
+  const out = mod.onPlaceDetails({ details: ['有个书架'], scene: { place: '不存在的房间' }, places: [], config: {} })
+  assert.equal(out, null)
+})
+
 test('模块：设定里的地点结构建子条目', () => {
   const mod = createPlaceModule()
   const mall = normalizePlace({ name: '星海商场', refCount: 5 })

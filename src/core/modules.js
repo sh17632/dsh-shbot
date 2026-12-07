@@ -52,6 +52,17 @@ export function createRegistry(modules = []) {
       return writes
     },
 
+    /** 空间细节：收集写入意图 */
+    async placeDetails(ctx) {
+      const writes = []
+      for (const module of list) {
+        if (typeof module.onPlaceDetails !== 'function') continue
+        const out = await safe(module.onPlaceDetails.bind(module), ctx, null)
+        if (Array.isArray(out?.writes)) writes.push(...out.writes)
+      }
+      return writes
+    },
+
     /** 设定抽出来了：收集「收不收」的决定 */
     async canonClaim(ctx) {
       const decisions = []

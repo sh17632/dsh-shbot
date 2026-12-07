@@ -163,6 +163,12 @@ export function parseAnalysis(raw, { maxChanges = 6, maxChars = 30, intentsMaxCh
 
   const together = data.together === true ? true : (data.together === false ? false : null)
 
+  // 她描述/想象出来的空间细节：只收长期存在的物件，最多 3 条
+  const placeDetails = (Array.isArray(data.placeDetails) ? data.placeDetails : [])
+    .map((item) => asString(item).slice(0, 24))
+    .filter(Boolean)
+    .slice(0, 3)
+
   let canon = null
   const run = data.run
   if (run && typeof run === 'object' && typeof run.canon === 'boolean') canon = run.canon
@@ -173,6 +179,7 @@ export function parseAnalysis(raw, { maxChanges = 6, maxChars = 30, intentsMaxCh
     changes: normalized.changes,
     dropped: normalized.dropped,
     together,
+    placeDetails,
     canon,
   }
 }

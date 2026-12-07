@@ -116,6 +116,20 @@ test('分析器：activity 只留动作，超长被截断', () => {
   assert.ok(parsed.changes[0].text.length <= 12)
 })
 
+test('分析器：placeDetails 最多 3 条、单条截断', () => {
+  const parsed = parseAnalysis(wrap({
+    scene: { changes: [] },
+    placeDetails: ['书桌', '窗台的茶', '便签', '第四个', 'x'.repeat(60)],
+  }))
+  assert.equal(parsed.placeDetails.length, 3)
+  assert.ok(parsed.placeDetails.every((item) => item.length <= 24))
+})
+
+test('分析器：没有 placeDetails 时是空数组', () => {
+  const parsed = parseAnalysis(wrap({ scene: { changes: [] } }))
+  assert.deepEqual(parsed.placeDetails, [])
+})
+
 test('分析器：超过 maxChanges 的事件被丢弃', () => {
   const changes = Array.from({ length: 4 }, (_, index) => ({ type: 'intent', text: `t${index}` }))
   const parsed = parseAnalysis(wrap({ scene: { changes } }), { maxChanges: 2 })

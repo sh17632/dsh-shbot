@@ -28,6 +28,7 @@ export function buildJudgePrompt({ userText, posture, recentReplies = [], candid
     '- 上一轮已经追问过 → 不要连续 ask',
     '- 如果用户这句话和最近对话里她说过的事实矛盾，或明显在纠正一个正确信息 → conflict: true，并在 conflictWith 写一句冲突点',
     '- 用户说的地点、在场的人、正在做的事，如果和 [现在] 明显不一致 → conflict: true，conflictWith 写清分歧（例如“他说在博物馆，实际在奶茶店”）',
+    '- 但如果 [信号] 里「距上一条」超过 20 分钟，[现在] 只是上次的估计、早就可能变了：他说什么就以他为准，不要拿 [现在] 反驳',
     '- 不要因为用户语气强硬就默认接受；拿不准时 conflict: false',
     '- 用户让你去问/联系另一个角色 → contact: {to, message}；否则 contact: null',
     '- contact.message 用你自己的身份写给对方；不要替用户自称，用户说“我…”时转成“他让我告诉你…”',

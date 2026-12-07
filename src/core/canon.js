@@ -17,7 +17,7 @@ const USER_PRONOUNS = ['你', '您', '你们', '你俩']
 export function canonPrompt(userText, assistantText) {
   return [
     '判断下面这段对话里有没有值得长期记住的设定，分两类：',
-    '1) who="her"：她自己的世界（家庭、朋友、工作、经历、物件、喜好）；',
+    '1) who="her"：角色自己的世界（家庭、朋友、工作、经历、物件、喜好）；',
     '2) who="user"：用户本人的稳定信息（有什么东西、做什么工作、住哪、养什么宠物、口味、习惯）。',
     '规则：',
     '- 不要提取临时状态（今天累了、现在饿了）；',
@@ -27,10 +27,10 @@ export function canonPrompt(userText, assistantText) {
     '- 每条给一个 topic（2-6 字）和一句 text（不超过 60 字），用第三人称写清楚是谁；',
     '- 用户改口是正常的，同 topic 写最新的那条即可；',
     '- 没有就给空数组。',
-    '只输出 JSON：{"claims":[{"who":"her","topic":"家庭","text":"她爷爷在苏州开过一家茶馆"},{"who":"user","topic":"设备","text":"他有一台索尼 ZVE-10"}]}',
+    '只输出 JSON：{"claims":[{"who":"her","topic":"家庭","text":"角色家里的情况"},{"who":"user","topic":"设备","text":"用户拥有的东西"}]}',
     '',
     '用户：' + String(userText ?? ''),
-    '她：' + String(assistantText ?? ''),
+    '角色：' + String(assistantText ?? ''),
   ].join('\n')
 }
 

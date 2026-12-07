@@ -21,7 +21,7 @@ import { pickAnchors, renderAnchors } from '../core/associate.js'
 import { LENGTH_CAPS, buildJudgePrompt, normalizeDecision, parseJudge, renderDecision, withAskGuard } from '../core/judge.js'
 import { applySceneChanges, detectScene, migrateScene, renderScene, sceneHint } from '../core/scene.js'
 import { buildAnalyzerPrompt, describeChange, parseAnalysis, validateChanges } from '../core/analyzer.js'
-import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, pickGapStrategy, renderGapBlock, renderShortGapNote } from '../core/reconcile.js'
+import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, pickGapStrategy, renderGapBlock, renderShortGapNote, trustUserOverScene } from '../core/reconcile.js'
 import { collectDiagnostics } from './diagnostics.js'
 
 // 插件仓库根目录（src/dsh/index.js -> ../..），用于读版本号
@@ -945,6 +945,11 @@ class Runtime {
           if (parseInbound(userText) && !needsReply(userText)) decision.replyTo = ''
           if ((this.askMuteUntil ?? 0) >= this.turnCount || (this.questionStreak ?? 0) >= 2) decision.ask = 'none'
           if ((this.questionStreak ?? 0) >= 3) this.askMuteUntil = this.turnCount + 2
+          // 隔得久了，[现在] 只是过期估计：强制以用户说的为准，不许拿它顶嘴。
+          // 提示词里也写了这条，但模型不一定听，这里兜死。
+          if (trustUserOverScene({ gapMs, staleAfterMs: (this.config.reconcile?.gapMinutes ?? 20) * 60_000 })) {
+            decision.conflict = false
+          }
         }
       } catch (error) {
         decision = null

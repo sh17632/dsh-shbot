@@ -394,8 +394,31 @@ window.__ModuleLoader__.load({
       }))
       const [status, setStatus] = useState('')
       const [probe, setProbe] = useState(null)
+      const [embeddingOnline, setEmbeddingOnline] = useState(null)
       const [discovered, setDiscovered] = useState(null)
       const [busy, setBusy] = useState(false)
+
+      // 进页面就探一次向量服务：只看「连上没有」，不做任何写操作
+      useEffect(() => {
+        let alive = true
+        const cfg = draft.embedding ?? {}
+        if (!cfg.url && !cfg.model) {
+          setEmbeddingOnline({ ok: false, text: '未配置' })
+          return () => { alive = false }
+        }
+        ;(async () => {
+          try {
+            const value = await callApi('embedding.probe', cfg)
+            if (!alive) return
+            setEmbeddingOnline(value?.ok
+              ? { ok: true, text: `在线${Number.isInteger(value.dim) ? ` · ${value.dim} 维` : ''}` }
+              : { ok: false, text: '连不上' })
+          } catch {
+            if (alive) setEmbeddingOnline({ ok: false, text: '连不上' })
+          }
+        })()
+        return () => { alive = false }
+      }, [draft.embedding?.url, draft.embedding?.model])
 
       const save = async (patch) => {
         setBusy(true)
@@ -502,7 +525,19 @@ window.__ModuleLoader__.load({
           h('button', { className: 'cmp-btn primary', disabled: busy, onClick: runConsolidate }, '归纳最近事件'),
         ),
 
-        h('div', { className: 'cmp-card-sub' }, '🧠 向量检索'),
+        h('div', { className: 'cmp-card-sub', style: { display: 'flex', alignItems: 'center', gap: 8 } },
+          '🧠 向量检索',
+          embeddingOnline
+            ? h('span', {
+              style: {
+                fontSize: 11, padding: '1px 6px', borderRadius: 10,
+                color: embeddingOnline.ok ? '#07c160' : '#c33',
+                border: `1px solid ${embeddingOnline.ok ? '#07c160' : '#c33'}`,
+                opacity: embeddingOnline.ok ? 1 : 0.75,
+              },
+            }, embeddingOnline.ok ? `● ${embeddingOnline.text}` : `○ ${embeddingOnline.text}`)
+            : null,
+        ),
         h('p', { className: 'cmp-hint' }, '填本地 OpenAI 兼容地址（如 llama.cpp / LM Studio 的 /v1），先点检测，通过后再启用。'),
         h('div', { className: 'cmp-field' },
           h('span', null, '地址'),

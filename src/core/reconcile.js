@@ -96,6 +96,16 @@ function formatClock(ms) {
 }
 
 /**
+ * 场景过没过期：隔得久了，[现在] 只是上次的估计，
+ * 这时候用户说什么就该以他为准，不许拿场景顶嘴。
+ * 抽成纯函数是为了能直接断言这条保底逻辑。
+ */
+export function trustUserOverScene({ gapMs = null, staleAfterMs = 20 * 60_000 } = {}) {
+  if (gapMs === null || gapMs === undefined) return false
+  return Math.max(0, Number(gapMs) || 0) >= staleAfterMs
+}
+
+/**
  * 按空档长短决定走哪条路：
  *   none      < 2 分钟，或这是「连续对话里的停顿」（上一轮之前也在聊）
  *   short     2~20 分钟且确实断过，只加一行提示，不调模型

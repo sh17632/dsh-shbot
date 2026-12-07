@@ -10,6 +10,7 @@ import {
   pickGapStrategy,
   renderGapBlock,
   renderShortGapNote,
+  trustUserOverScene,
 } from '../src/core/reconcile.js'
 
 const NOW = new Date('2026-12-06T22:19:00+08:00').getTime()
@@ -162,6 +163,16 @@ test('对齐器：只有间隔时不写地点猜测', () => {
   })
   assert.match(block, /只知道隔了这么久/)
   assert.doesNotMatch(block, /无法确定/)
+})
+
+test('场景过期：隔得久了以用户为准，近处仍信场景', () => {
+  assert.equal(trustUserOverScene({ gapMs: null }), false)
+  assert.equal(trustUserOverScene({ gapMs: 60_000 }), false)
+  assert.equal(trustUserOverScene({ gapMs: 20 * 60_000 - 1 }), false)
+  assert.equal(trustUserOverScene({ gapMs: 20 * 60_000 }), true)
+  assert.equal(trustUserOverScene({ gapMs: 6 * 3_600_000 }), true)
+  // 阈值可配
+  assert.equal(trustUserOverScene({ gapMs: 10 * 60_000, staleAfterMs: 5 * 60_000 }), true)
 })
 
 test('空档分档：<2 分钟不管，≥20 分钟调模型', () => {

@@ -179,6 +179,17 @@ export const DEFAULTS = {
     followupWindowMs: 30000,
   },
 
+  // 地点模块：只记提到过的，按需注入
+  place: {
+    enabled: true,
+    // 注入预算（中文字符≈token）
+    maxChars: 120,
+    maxParts: 6,
+    maxFacts: 3,
+    // 只提过一次的地点，是否也主动带出来
+    includeWeak: false,
+  },
+
   // 空白时间对齐器（归纳器 B 部分）。
   // 目前只通过 RPC / 设置页手动跑，不在主线里运行：等测试稳定再接进 agent/pre-step。
   reconcile: {

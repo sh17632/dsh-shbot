@@ -11,6 +11,8 @@ import { cosine } from './vector.js'
 
 function activeRecords(records, nowMs) {
   return records.filter((record) => {
+    // 地点是独立模块管的，不参与记忆检索，否则会挤占 [她记得]
+    if (record.kind === 'place') return false
     if (!record.validTo) return true
     const end = toMs(record.validTo)
     return Number.isFinite(end) && end > nowMs

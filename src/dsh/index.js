@@ -19,10 +19,13 @@ import { canonPrompt, decideCanonClaim, isAboutUser, parseClaims } from '../core
 import { emotionHint, planFor, postureOf, renderPlan } from '../core/posture.js'
 import { pickAnchors, renderAnchors } from '../core/associate.js'
 import { LENGTH_CAPS, buildJudgePrompt, normalizeDecision, parseJudge, renderDecision, withAskGuard } from '../core/judge.js'
-import { applySceneChanges, detectScene, migrateScene, nextTexts, renderScene, sceneHint, sceneTogether } from '../core/scene.js'
+import { applySceneChanges, detectScene, migrateScene, nextTexts, renderScene, sceneHint, sceneSnapshot, sceneTogether } from '../core/scene.js'
 import { buildAnalyzerPrompt, describeChange, parseAnalysis, validateChanges } from '../core/analyzer.js'
 import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, pickGapStrategy, renderGapBlock, renderShortGapNote, trustUserOverScene } from '../core/reconcile.js'
 import { collectDiagnostics } from './diagnostics.js'
+import { createRegistry, renderBlocks } from '../core/modules.js'
+import { createPlaceModule } from '../modules/place/index.js'
+import { normalizePlace } from '../modules/place/model.js'
 
 // 插件仓库根目录（src/dsh/index.js -> ../..），用于读版本号
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -162,6 +165,8 @@ class Runtime {
       this.personaText = ''
     }
     this.store = null
+    // 模块注册表：目前只有地点，后续新功能按同样契约挂进来
+    this.modules = createRegistry([createPlaceModule()])
     this.state = null
     this.stateFile = null
     this.embedder = null
@@ -1038,12 +1043,49 @@ class Runtime {
       nowMs: now,
     })
 
+    // 模块注入块（目前只有地点）：接在 [现在] 后面
+    let placeBlock = ''
+    try {
+      const snap = sceneSnapshot(scene)
+      let places = this.store.all().filter((record) => record.kind === 'place')
+      // 首次启动时把当前所在地补成一条，不然永远没有起点
+      if (snap.herPlace && !places.some((place) => place.name === snap.herPlace)) {
+        const created = normalizePlace({
+          name: snap.herPlace,
+          origin: 'imagination',
+          refCount: 1,
+          lastSeenAt: now,
+        }, now)
+        if (created.name) {
+          await this.store.append(created)
+          if (this.store.flush) await this.store.flush()
+          places = [...places, created]
+        }
+      }
+      const blocks = await this.modules.turnBefore({
+        text: userText,
+        scene: { ...snap, place: snap.herPlace, detail: '' },
+        places,
+        config: this.config.place ?? {},
+        nowMs: now,
+      })
+      placeBlock = renderBlocks(blocks)
+    } catch {
+      placeBlock = ''
+    }
+
     // 对齐器给出的 [时间] 块插在 [现在] 前面：先说明隔了多久，再说现在在哪
     let injectionText = composed.text
     if (gapBlock) {
       injectionText = /^\[现在\]/m.test(injectionText)
         ? injectionText.replace(/^\[现在\]/m, `${gapBlock}\n[现在]`)
         : `${injectionText}\n${gapBlock}`
+    }
+    if (placeBlock) {
+      // [现在] 块的行都以「- 」开头，插在这段之后
+      injectionText = /^\[现在\]\n(?:- .*\n)*/m.test(injectionText)
+        ? injectionText.replace(/^(\[现在\]\n(?:- .*\n)*)/m, `$1${placeBlock}\n`)
+        : `${injectionText}\n\n${placeBlock}`
     }
 
     this.text = injectionText
@@ -1307,6 +1349,29 @@ class Runtime {
     const decisions = []
     const active = this.store.all().filter((record) => record.kind === 'canon' && !record.validTo)
     const canonCfg = this.config.memory?.canon ?? {}
+    // 地点模块：设定里提到已知地点时，收成那个地点的细节
+    const places = this.store.all().filter((record) => record.kind === 'place')
+    const placeWrites = []
+    for (const claim of claims) {
+      try {
+        const out = await this.modules.canonClaim({
+          claim,
+          places,
+          config: this.config.place ?? {},
+          nowMs: Date.now(),
+        })
+        for (const decision of Array.isArray(out) ? out : []) {
+          if (Array.isArray(decision.writes)) placeWrites.push(...decision.writes)
+        }
+      } catch {
+        // 地点收不下就算了，不影响设定写入
+      }
+    }
+    for (const write of placeWrites) {
+      if (write?.type === 'update' && write.id) await this.store.update(write.id, write.place)
+      else if (write?.type === 'append' && write.place?.name) await this.store.append(write.place)
+    }
+    if (placeWrites.length && this.store.flush) await this.store.flush()
     for (const claim of claims) {
       // 用户的设定单独分槽：人会改口，同 topic 直接覆盖，不需要待确认
       if (claim.who === 'user') {
@@ -1497,6 +1562,24 @@ class Runtime {
         await writeJson(sceneFile, merged).catch(() => {})
         analysis.sceneApplied = next.applied
         analysis.sceneDropped = [...(analysis.parsed.dropped ?? []), ...next.dropped]
+
+        // 地点模块：move 里出现的新地点，落成条目（模块只给意图，这里统一写盘）
+        try {
+          const places = this.store.all().filter((record) => record.kind === 'place')
+          const writes = await this.modules.sceneChanged({
+            changes: next.applied,
+            places,
+            config: this.config.place ?? {},
+            nowMs: now,
+          })
+          for (const write of Array.isArray(writes) ? writes : []) {
+            if (write?.type === 'append' && write.place?.name) await this.store.append(write.place)
+            else if (write?.type === 'update' && write.id) await this.store.update(write.id, write.place)
+          }
+          if (writes?.length && this.store.flush) await this.store.flush()
+        } catch {
+          // 地点写失败不影响本轮
+        }
       }
 
       // 待确认的设定更新（保守规则：同关键词 + 换新措辞）

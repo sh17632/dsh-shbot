@@ -180,7 +180,10 @@ export function parseAnalysis(raw, { maxChanges = 6, maxChars = 30, intentsMaxCh
 /** 诊断用的一句话描述。 */
 export function describeChange(change) {
   if (!change) return ''
-  const who = Array.isArray(change.who) && change.who.length > 0 ? change.who.join('、') : ''
+  const raw = change.who
+  const who = Array.isArray(raw)
+    ? raw.join('、')
+    : (typeof raw === 'string' && raw && raw !== 'both' ? raw : '')
   if (change.type === 'move') return `move ${who}→${change.to ?? ''}`.trim()
   if (change.type === 'activity') return `activity ${who}:${change.text ?? ''}`.trim()
   if (change.type === 'intent') return `intent ${change.text ? change.text : '(clear)'}`

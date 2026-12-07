@@ -1336,7 +1336,8 @@ class Runtime {
       const raw = await this.complete({
         system: '你只输出 JSON，不解释。',
         user: canonPrompt(userText, assistantText, { places: knownPlaces }),
-        maxTokens: 800,
+        // 推理模型的 reasoning 也算在 maxTokens 里，800 时出现过空正文
+        maxTokens: 1500,
         timeoutMs: 15000,
       })
       return {
@@ -1558,6 +1559,18 @@ class Runtime {
           names: this.sceneNames(),
         })
         const merged = { ...next.scene }
+        // 判断器说「在一起」时，把两人的位置对齐——否则会出现
+        // 「她在书房、他在家」却被判定在一起的自相矛盾
+        if (analysis.parsed.together === true) {
+          const roles = merged.roles ?? {}
+          const her = merged.entities?.[roles.her]
+          const him = merged.entities?.[roles.him]
+          if (her?.place && him && him.place !== her.place) {
+            merged.entities = { ...merged.entities, [roles.him]: { ...him, place: her.place } }
+          } else if (him?.place && her && !her.place) {
+            merged.entities = { ...merged.entities, [roles.her]: { ...her, place: him.place } }
+          }
+        }
         // 判断器对「在不在一起」没有定论时，保留原有结论
         if (analysis.parsed.together === true || analysis.parsed.together === false) {
           merged.togetherOverride = analysis.parsed.together

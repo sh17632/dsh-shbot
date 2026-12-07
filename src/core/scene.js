@@ -1,15 +1,38 @@
 /**
- * 场景判断：用于区分“在一起”和“远程”。
+ * 场景（v2）：每个角色一份状态，而不是一个共同地点。
  *
- * 只做兜底：判断器给出 scene 时以判断器为准；
- * 判断器失败或拿不准时，用最近几轮的字面线索补一下。
+ * v1 的 `{ place, activity, present, together }` 表达不了「她还在老街、他已经到家」，
+ * 也没法支持第三个人。v2 改成：
+ *
+ * ```json
+ * {
+ *   "version": 2,
+ *   "roles": { "her": "千问", "him": "何昊燃" },
+ *   "entities": {
+ *     "千问":   { "place": "老街", "activity": "站着等面", "since": 1796… },
+ *     "何昊燃": { "place": "家",   "activity": "刷手机",   "since": … },
+ *     "大肥鱼": { "place": null,   "activity": null }
+ *   },
+ *   "next": [{ "text": "去那家面馆吃面", "who": "both" }],
+ *   "updatedAt": 1796…
+ * }
+ * ```
+ *
+ * 三个约定：
+ * 1. `together` 不再存，由「两人 place 是否相同」推导
+ * 2. `since` 由运行时写（谁的状态变了就重置谁的），模型不碰
+ * 3. `who` 用 `her` / `him` / `both`，也可以直接写名字，解析时归一
  */
 import { jaccard } from './tokenize.js'
 
-// 「接下来」最多留几条；超了按先后顺序截断
-const MAX_NEXT = 3
+export const SCENE_VERSION = 2
 
+const MAX_NEXT = 3
 const TOGETHER = /(摸|抱|亲|旁边|身边|过来|躺|靠|这儿|这里|面前|怀里|拉着|牵手|贴)/
+
+const DEFAULT_ROLES = { her: '她', him: '他' }
+
+/* ---------------- 兼容层：旧导出继续可用 ---------------- */
 
 export function detectScene(text) {
   const value = String(text ?? '')
@@ -17,59 +40,92 @@ export function detectScene(text) {
   return TOGETHER.test(value) ? 'together' : 'unknown'
 }
 
+/** 判断器用的场景提示语：接受 'together'/'remote' 或场景对象。 */
 export function sceneHint(scene) {
-  if (scene === 'together') return '- 场景：你们现在在一起。不要用“到、迟到、见面、过来”这类异地措辞。'
-  if (scene === 'remote') return '- 场景：你们不在一起。可以用“见面、到、路上”这类说法。'
+  const verdict = typeof scene === 'string' ? scene : (sceneTogether(scene) ? 'together' : 'remote')
+  if (verdict === 'together') return '- 场景：你们现在在一起。不要用“到、迟到、见面、过来”这类异地措辞。'
+  if (verdict === 'remote') return '- 场景：你们不在一起。可以用“见面、到、路上”这类说法。'
   return ''
 }
 
-/** 把情景槽位格式化成注入文本：在等锅底（从 11:32 起，约 7 分钟）。 */
 export function cleanSituation(value) {
-  return String(value ?? "")
-    .replace(/（从[^）]*）\s*$/g, "")
-    .replace(/（约[^）]*）\s*$/g, "")
-    .trim()
-    .slice(0, 40)
+  return String(value ?? '').replace(/\s+/g, ' ').trim()
 }
 
 export function formatSituation(scene, nowMs = Date.now()) {
-  const situation = cleanSituation(scene?.situation)
-  if (!situation) return ""
-  const since = Number(scene?.since ?? 0)
-  if (!since) return situation
-  const start = new Date(since)
-  const hh = String(start.getHours()).padStart(2, "0")
-  const mm = String(start.getMinutes()).padStart(2, "0")
-  const minutes = Math.max(0, Math.round((nowMs - since) / 60000))
-  return minutes >= 60
-    ? situation + "（从 " + hh + ":" + mm + " 起，约 " + Math.floor(minutes / 60) + " 小时）"
-    : situation + "（从 " + hh + ":" + mm + " 起，约 " + minutes + " 分钟）"
+  const rendered = renderScene(scene, nowMs)
+  return rendered.replace(/^-\s*/gm, '').replace(/\n/g, '；')
 }
 
-/** 合并归并 LLM 给出的场景：situation 变了才重置 since，空值不覆盖。 */
-export function mergeScene(previous, next, nowMs = Date.now()) {
-  const prev = previous && typeof previous === 'object' ? previous : {}
-  const incoming = next && typeof next === 'object' ? next : {}
-  const present = Array.isArray(incoming.present)
-    ? [...new Set(incoming.present.map((item) => String(item ?? '').trim()).filter(Boolean))].slice(0, 6)
-    : (Array.isArray(prev.present) ? prev.present : [])
-  const situation = cleanSituation(incoming.situation) || String(prev.situation ?? '')
-  const changed = situation !== String(prev.situation ?? '') && situation !== ''
+/* ---------------- 基础工具 ---------------- */
+
+function asName(value) {
+  return String(value ?? '').replace(/^char:/, '').trim()
+}
+
+function roleNames(scene) {
+  const roles = scene?.roles ?? {}
   return {
-    present,
-    situation,
-    since: changed ? nowMs : (prev.since ?? (situation ? nowMs : null)),
-    updatedAt: nowMs,
+    her: asName(roles.her) || DEFAULT_ROLES.her,
+    him: asName(roles.him) || DEFAULT_ROLES.him,
   }
 }
 
-/** next 统一成字符串数组：计划可以有多条，短期的不会把长期的挤掉。 */
+/** 把 who 归一成一组成员名字。 */
+export function resolveWho(who, scene) {
+  const { her, him } = roleNames(scene)
+  const raw = Array.isArray(who) ? who : [who]
+  const names = raw
+    .map((item) => asName(item))
+    .filter(Boolean)
+    .flatMap((item) => {
+      if (item === 'both' || item === 'all' || item === '我们' || item === '两人') return [her, him]
+      if (item === 'her' || item === '她' || item === '我' || item === '自己' || item === '本小姐') return [her]
+      if (item === 'him' || item === '他' || item === '你') return [him]
+      return [item]
+    })
+  const unique = [...new Set(names)]
+  return unique.length > 0 ? unique : [her, him]
+}
+
+function entityOf(scene, name) {
+  const entities = scene?.entities ?? {}
+  return entities[name] ?? null
+}
+
+/** 两人是否在同一地点（place 都非空且相同）；判断器给的结论优先。 */
+export function sceneTogether(scene) {
+  const current = migrateScene(scene)
+  if (typeof current.togetherOverride === 'boolean') return current.togetherOverride
+  const { her, him } = roleNames(current)
+  const a = entityOf(current, her)
+  const b = entityOf(current, him)
+  const placeA = String(a?.place ?? '').trim()
+  const placeB = String(b?.place ?? '').trim()
+  if (!placeA || !placeB) return false
+  return placeA === placeB
+}
+
+/** 计划统一成 [{text, who}]；兼容纯字符串。 */
 export function normalizeNext(next) {
-  if (Array.isArray(next)) {
-    return next.map((item) => String(item ?? '').trim()).filter(Boolean).slice(-3)
+  const list = Array.isArray(next) ? next : (next ? [next] : [])
+  const out = []
+  for (const item of list) {
+    if (typeof item === 'string') {
+      const text = item.trim()
+      if (text) out.push({ text, who: 'both' })
+    } else if (item && typeof item === 'object') {
+      const text = String(item.text ?? '').trim()
+      if (text) out.push({ text, who: String(item.who ?? 'both').trim() || 'both' })
+    }
+    if (out.length >= MAX_NEXT) break
   }
-  const text = String(next ?? '').trim()
-  return text ? [text] : []
+  return out
+}
+
+/** 只取文本（渲染/断言用）。 */
+export function nextTexts(next) {
+  return normalizeNext(next).map((item) => item.text)
 }
 
 /** 两条计划说的是不是同一件事：包含关系或词面高度重合。 */
@@ -84,37 +140,90 @@ function samePlan(a, b) {
 
 /**
  * 合并计划：新的优先，旧的只要没被提到就保留。
- *
- * 保守原则——宁可留一条可能过期的，也不要再丢一条长线的
- * （「回家」被「看电影」冲掉过）。过期项靠后续事件或对齐器清理。
+ * 保守原则——宁可留一条可能过期的，也不要再丢一条长线的。
  */
 export function mergeNext(previous, incoming) {
   const merged = []
-  for (const item of Array.isArray(incoming) ? incoming : []) {
-    const text = String(item ?? '').trim()
-    if (!text) continue
-    if (merged.some((existing) => samePlan(existing, text))) continue
-    merged.push(text)
+  const push = (text, who) => {
+    if (!text) return
+    if (merged.some((existing) => samePlan(existing.text, text))) return
+    merged.push({ text, who: String(who ?? 'both').trim() || 'both' })
   }
+  for (const item of normalizeNext(incoming)) push(item.text, item.who)
   for (const item of normalizeNext(previous)) {
     if (merged.length >= MAX_NEXT) break
-    if (merged.some((existing) => samePlan(existing, item))) continue
-    merged.push(item)
+    push(item.text, item.who)
   }
   return merged.slice(0, MAX_NEXT)
 }
 
-/** 把旧格式（situation 字符串 / next 字符串）迁移成新格式。 */
-export function migrateScene(raw) {
+/* ---------------- 迁移 ---------------- */
+
+/**
+ * 把 v1（place/activity/present/together）或更早（situation）迁移到 v2。
+ *
+ * @param {object} raw
+ * @param {{ her?: string, him?: string }} [names] 运行时传当前角色名；
+ *        不传时沿用场景里已有的 roles，再不行就用「她/他」占位。
+ */
+export function migrateScene(raw, names = {}) {
   const scene = raw && typeof raw === 'object' ? raw : {}
-  const out = { ...scene }
-  if (scene.place === undefined && scene.activity === undefined) {
-    out.place = cleanSituation(scene.situation)
-    out.activity = ''
+  const roles = { ...roleNames(scene) }
+  if (names.her) roles.her = asName(names.her)
+  if (names.him) roles.him = asName(names.him)
+
+  if (scene.version === SCENE_VERSION && scene.entities && typeof scene.entities === 'object') {
+    const entities = {}
+    for (const [name, value] of Object.entries(scene.entities)) {
+      if (!value || typeof value !== 'object') continue
+      entities[name] = {
+        place: String(value.place ?? '').trim() || null,
+        activity: String(value.activity ?? '').trim() || null,
+        since: Number.isFinite(Number(value.since)) ? Number(value.since) : null,
+      }
+    }
+    return {
+      ...scene,
+      version: SCENE_VERSION,
+      roles,
+      entities,
+      next: normalizeNext(scene.next),
+      togetherOverride: typeof scene.togetherOverride === 'boolean'
+        ? scene.togetherOverride
+        : (typeof scene.together === 'boolean' ? scene.together : null),
+    }
   }
-  out.next = normalizeNext(scene.next)
-  return out
+
+  // v1 / v0 → v2：所有人当时都在同一个地方
+  const place = String(scene.place ?? '').trim() || cleanSituation(scene.situation) || null
+  const activity = String(scene.activity ?? '').trim() || null
+  const since = Number.isFinite(Number(scene.since)) ? Number(scene.since) : null
+  const present = Array.isArray(scene.present) ? scene.present.map(asName).filter(Boolean) : []
+  const people = [...new Set([roles.her, roles.him, ...present])]
+  // 旧数据说「不在一起」时，只知道她那边的位置；他的位置是未知
+  const apart = scene.together === false
+  const entities = {}
+  for (const name of people) {
+    const isHer = name === roles.her
+    const isHim = name === roles.him
+    entities[name] = {
+      place: isHim && apart ? null : place,
+      activity: isHer ? activity : null,
+      since,
+    }
+  }
+
+  return {
+    version: SCENE_VERSION,
+    roles,
+    entities,
+    next: normalizeNext(scene.next),
+    togetherOverride: typeof scene.together === 'boolean' ? scene.together : null,
+    updatedAt: Number.isFinite(Number(scene.updatedAt)) ? Number(scene.updatedAt) : null,
+  }
 }
+
+/* ---------------- 事件 ---------------- */
 
 function timeSuffix(since, nowMs) {
   const start = Number(since ?? 0)
@@ -131,69 +240,116 @@ function timeSuffix(since, nowMs) {
 /**
  * 应用场景变化事件。纯函数，不改入参。
  *
+ * 事件形状（`who` 可省，省略表示两人一起）：
+ *   { type: 'join',     who: '大肥鱼' }
+ *   { type: 'leave',    who: '大肥鱼' }
+ *   { type: 'move',     who: 'him', to: '家' }
+ *   { type: 'activity', who: 'her', text: '站着等面' }
+ *   { type: 'intent',   text: '去面馆；回家', who: 'both' }
+ *
  * - join / leave 不动 since：人进出不等于情境换了
- * - move / activity 重置 since，但**不再清空「接下来」**：换个地方不等于计划作废
- * - intent 是**完整路线**（用「；」分隔）；新的优先，旧的没被提到就保留，最多 3 条；
- *   空字符串表示清空
+ * - move / activity 只重置**被移动的人**的 since
+ * - intent 是完整路线，新的优先、旧的没被提到就保留，最多 3 条
  */
-export function applySceneChanges(previous, changes, nowMs = Date.now(), { protect = [] } = {}) {
-  const before = migrateScene(previous)
-  const set = new Set(Array.isArray(before.present) ? before.present.filter(Boolean) : [])
+export function applySceneChanges(previous, changes, nowMs = Date.now(), { protect = [], names = {} } = {}) {
+  const before = migrateScene(previous, names)
+  const { her, him } = roleNames(before)
+  const entities = {}
+  for (const [name, value] of Object.entries(before.entities)) entities[name] = { ...value }
+  const ensure = (name) => {
+    if (!entities[name]) entities[name] = { place: null, activity: null, since: null }
+    return entities[name]
+  }
   // 她永远在自己的场景里：离开事件对她是无效的
-  const locked = new Set((Array.isArray(protect) ? protect : [protect]).map((name) => String(name ?? '').trim()).filter(Boolean))
-  let place = String(before.place ?? '')
-  let activity = String(before.activity ?? '')
+  const locked = new Set(
+    [protect, her]
+      .flat()
+      .map(asName)
+      .filter(Boolean),
+  )
+
   let next = normalizeNext(before.next)
-  let since = before.since ?? (place || activity ? nowMs : null)
   const applied = []
   const dropped = []
+  let moved = false
 
   for (const change of Array.isArray(changes) ? changes : []) {
-    switch (change?.type) {
+    const type = change?.type
+    const targets = resolveWho(change?.who, before)
+
+    switch (type) {
       case 'join': {
-        const fresh = (change.who ?? []).filter((name) => !set.has(name))
+        const fresh = targets.filter((name) => {
+          const entity = entityOf(before, name)
+          return !entity || entity.place === null
+        })
         if (fresh.length === 0) { dropped.push({ change, reason: 'already-present' }); break }
-        for (const name of fresh) set.add(name)
-        applied.push(change)
+        for (const name of fresh) {
+          const entity = ensure(name)
+          // 回来的人默认落在她所在的地方
+          if (!entity.place) entity.place = entityOf(before, her)?.place ?? null
+          entity.since = null
+        }
+        applied.push({ ...change, who: fresh })
         break
       }
       case 'leave': {
-        const targets = change.who ?? []
         const self = targets.filter((name) => locked.has(name))
-        const gone = targets.filter((name) => set.has(name) && !locked.has(name))
+        const gone = targets.filter((name) => !locked.has(name) && entities[name]?.place)
         if (gone.length === 0) {
           dropped.push({ change, reason: self.length > 0 ? 'self' : 'not-present' })
           break
         }
-        for (const name of gone) set.delete(name)
+        for (const name of gone) {
+          const entity = ensure(name)
+          entity.place = null
+          entity.activity = null
+          entity.since = null
+        }
         applied.push({ ...change, who: gone })
         break
       }
       case 'move': {
-        if (!change.to) { dropped.push({ change, reason: 'no-target' }); break }
-        place = change.to
-        since = nowMs
-        applied.push(change)
+        const to = String(change.to ?? '').trim()
+        if (!to) { dropped.push({ change, reason: 'no-target' }); break }
+        let changed = false
+        for (const name of targets) {
+          const entity = ensure(name)
+          if (entity.place === to) continue
+          entity.place = to
+          entity.since = nowMs
+          changed = true
+        }
+        if (!changed) { dropped.push({ change, reason: 'same-place' }); break }
+        moved = true
+        applied.push({ ...change, who: targets })
         break
       }
       case 'activity': {
-        if (!change.text) { dropped.push({ change, reason: 'no-text' }); break }
-        activity = change.text
-        since = nowMs
-        applied.push(change)
+        const text = String(change.text ?? '').trim()
+        if (!text) { dropped.push({ change, reason: 'no-text' }); break }
+        for (const name of targets) {
+          const entity = ensure(name)
+          entity.activity = text
+          entity.since = nowMs
+        }
+        applied.push({ ...change, who: targets })
         break
       }
       case 'intent': {
-        // 新计划（可能整条路线，用「；」分隔）+ 旧计划里没被提到、也没被替换的项一起保留。
-        // 之前是整体替换，长线计划会被短线挤掉（「回家」被「看电影」冲掉过）。
-        // 空字符串表示全部清空。
         const text = String(change.text ?? '').trim()
         if (!text) {
           next = []
-        } else {
-          const incoming = text.split(/[；;]/).map((item) => item.trim()).filter(Boolean)
-          next = mergeNext(next, incoming)
+          applied.push(change)
+          break
         }
+        const who = change.who === undefined ? 'both' : change.who
+        const incoming = text
+          .split(/[；;]/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .map((item) => ({ text: item, who }))
+        next = mergeNext(next, incoming)
         applied.push(change)
         break
       }
@@ -203,26 +359,108 @@ export function applySceneChanges(previous, changes, nowMs = Date.now(), { prote
     }
   }
 
+  // 人走了就不留空壳
+  for (const [name, value] of Object.entries(entities)) {
+    if (name === her || name === him) continue
+    if (!value.place && !value.activity && !value.since) delete entities[name]
+  }
+
   return {
-    scene: { place, present: [...set], activity, next, since, updatedAt: nowMs },
+    scene: {
+      version: SCENE_VERSION,
+      roles: { her, him },
+      entities,
+      next,
+      // 有人移动过就以位置为准，重新推导在一起与否
+      togetherOverride: moved ? null : (before.togetherOverride ?? null),
+      updatedAt: nowMs,
+    },
     applied,
     dropped,
+  }
+}
+
+/* ---------------- 渲染 ---------------- */
+
+function whoLabel(who, roles) {
+  const value = String(who ?? 'both').trim()
+  if (!value || value === 'both') return ''
+  if (value === 'her' || value === roles.her) return '（她）'
+  if (value === 'him' || value === roles.him) return '（他）'
+  return `（${value}）`
+}
+
+/** 给外部模块（对齐器、体检脚本）用的扁平快照。 */
+export function sceneSnapshot(scene) {
+  const current = migrateScene(scene)
+  const { her, him } = roleNames(current)
+  const herEntity = entityOf(current, her) ?? {}
+  const himEntity = entityOf(current, him) ?? {}
+  const others = Object.entries(current.entities)
+    .filter(([name]) => name !== her && name !== him)
+    .filter(([, value]) => String(value?.place ?? '').trim())
+    .map(([name]) => name)
+  return {
+    her,
+    him,
+    herPlace: String(herEntity.place ?? '').trim(),
+    herActivity: String(herEntity.activity ?? '').trim(),
+    himPlace: String(himEntity.place ?? '').trim(),
+    himActivity: String(himEntity.activity ?? '').trim(),
+    together: sceneTogether(current),
+    others,
+    next: nextTexts(current.next),
+    since: herEntity.since ?? null,
+    updatedAt: current.updatedAt ?? null,
   }
 }
 
 /** 渲染 [现在] 区块；没有内容时返回空字符串。 */
 export function renderScene(scene, nowMs = Date.now()) {
   const current = migrateScene(scene)
-  const present = Array.isArray(current.present) ? current.present.filter(Boolean) : []
-  const place = String(current.place ?? '').trim()
-  const activity = String(current.activity ?? '').trim()
+  const { her, him } = roleNames(current)
+  const herEntity = entityOf(current, her) ?? { place: null, activity: null, since: null }
+  const himEntity = entityOf(current, him) ?? { place: null, activity: null, since: null }
   const nextList = normalizeNext(current.next)
-  if (present.length === 0 && !place && !activity && nextList.length === 0) return ''
+
+  const placeOf = (entity) => String(entity?.place ?? '').trim()
+  const activityOf = (entity) => String(entity?.activity ?? '').trim()
+
+  const together = sceneTogether(current)
+  const samePlace = placeOf(herEntity)
+  const others = Object.entries(current.entities)
+    .filter(([name]) => name !== her && name !== him)
+    .filter(([, value]) => String(value?.place ?? '').trim())
+    .map(([name]) => name)
+
+  if (!samePlace && !placeOf(himEntity) && nextList.length === 0 && others.length === 0) return ''
+
   const lines = []
-  if (present.length > 0) lines.push('- 在场：' + present.join('、'))
-  if (place) lines.push('- 地点：' + place)
-  if (activity) lines.push('- 正在：' + activity + timeSuffix(current.since, nowMs))
-  else if (place && current.since) lines.push('- 待了：' + timeSuffix(current.since, nowMs).replace(/^（|）$/g, ''))
-  if (nextList.length > 0) lines.push('- 接下来：' + nextList.join('；'))
+  if (together) {
+    if (others.length > 0) lines.push('- 在场：' + [her, him, ...others].join('、'))
+    lines.push('- 地点：' + samePlace)
+    const herAct = activityOf(herEntity)
+    const himAct = activityOf(himEntity)
+    if (herAct && himAct && herAct !== himAct) {
+      lines.push(`- 她：${herAct}${timeSuffix(herEntity.since, nowMs)}`)
+      lines.push(`- 他：${himAct}${timeSuffix(himEntity.since, nowMs)}`)
+    } else {
+      const act = herAct || himAct
+      if (act) lines.push('- 正在：' + act + timeSuffix(herEntity.since ?? himEntity.since, nowMs))
+      else if (samePlace) lines.push('- 待了：' + timeSuffix(herEntity.since, nowMs).replace(/^（|）$/g, ''))
+    }
+  } else {
+    const herLine = [placeOf(herEntity) ? `在${placeOf(herEntity)}` : '', activityOf(herEntity)].filter(Boolean).join('，')
+    const himLine = [placeOf(himEntity) ? `在${placeOf(himEntity)}` : '', activityOf(himEntity)].filter(Boolean).join('，')
+    if (herLine) lines.push(`- 她：${herLine}${timeSuffix(herEntity.since, nowMs)}`)
+    if (himLine) lines.push(`- 他：${himLine}（他说的）`)
+    if (!himLine) lines.push('- 他：不知道在哪')
+    if (others.length > 0) lines.push('- 其他在场：' + others.join('、'))
+  }
+
+  if (nextList.length > 0) {
+    const grouped = nextList.map((item) => item.text + whoLabel(item.who, current.roles ?? {})).join('；')
+    lines.push('- 接下来：' + grouped)
+  }
   return lines.join('\n')
 }

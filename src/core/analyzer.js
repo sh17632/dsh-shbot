@@ -13,15 +13,11 @@
  *
  * 影子模式下本模块只负责「判断」，应用与否由宿主决定。
  */
+import { applySceneChanges } from './scene.js'
 
 export const CHANGE_TYPES = ['join', 'leave', 'move', 'activity', 'intent']
-
 export const EMOTION_FIELDS = ['affection', 'trust', 'valence', 'arousal', 'dominance']
 
-/** 代称不能进 present：场景里的在场者必须是名字。 */
-const PRONOUNS = new Set([
-  '用户', '她', '他', '我', '你', '对方', '本人', '自己', '我们', '她们', '他们', '你们', '大家',
-])
 
 function asString(value) {
   return typeof value === 'string' ? value.trim() : ''
@@ -65,16 +61,24 @@ function normalizeEmotion(input) {
   return { delta, reason: asString(input.reason).slice(0, 200) }
 }
 
-/** 名字列表：去空白、去代称、去重、限长。 */
+/** 谁：归一成 her / him / both / 名字。代词和别名都映射到角色键。 */
 function normalizeWho(value) {
   const list = Array.isArray(value) ? value : (value ? [value] : [])
-  const out = []
+  const mapped = []
   for (const item of list) {
     const name = asString(item)
-    if (!name || PRONOUNS.has(name) || out.includes(name)) continue
-    out.push(name.slice(0, 12))
+    if (!name) continue
+    if (name === 'her' || name === '她' || name === '我' || name === '自己' || name === '本小姐') mapped.push('her')
+    else if (name === 'him' || name === '他' || name === '你' || name === '用户') mapped.push('him')
+    else if (name === 'both' || name === 'all' || name === '我们' || name === '两人' || name === '大家') mapped.push('both')
+    else mapped.push(name.slice(0, 12))
   }
-  return out.slice(0, 6)
+  const unique = [...new Set(mapped)]
+  if (unique.length === 0) return 'both'
+  if (unique.includes('both')) return 'both'
+  // 「她和他」= 两人一起
+  if (unique.includes('her') && unique.includes('him')) return 'both'
+  return unique[0]
 }
 
 /** 把模型给的 changes 规整成固定形状；形状不对的直接丢掉。 */
@@ -117,7 +121,8 @@ export function normalizeChanges(input, { maxChanges = 6, maxChars = 30, intents
       change.text = item.text.trim().slice(0, intentsMaxChars)
     }
     if (type === 'join' || type === 'leave') {
-      if (change.who.length === 0) {
+      // 进出场必须点名是谁；「两人一起加入/离开」没有意义
+      if (!change.who || change.who === 'both') {
         dropped.push({ change: item, reason: 'no-who' })
         continue
       }
@@ -129,62 +134,16 @@ export function normalizeChanges(input, { maxChanges = 6, maxChars = 30, intents
 
 /**
  * 用当前场景状态校验变化事件。
- * 返回「能应用的」和「被丢弃的」，不做任何写入。
+ * v2 起场景按人分状态，校验逻辑统一在 scene.applySceneChanges 里，
+ * 这里只做一层转发，保持对外的返回形状。
  */
 export function validateChanges(state, changes) {
-  const present = Array.isArray(state?.present)
-    ? state.present.map((item) => asString(item)).filter(Boolean)
-    : []
-  const set = new Set(present)
-  const applied = []
-  const dropped = []
-
-  for (const change of Array.isArray(changes) ? changes : []) {
-    const who = Array.isArray(change?.who) ? change.who : []
-    switch (change?.type) {
-      case 'join': {
-        const fresh = who.filter((name) => !set.has(name))
-        if (fresh.length === 0) {
-          dropped.push({ change, reason: 'already-present' })
-          break
-        }
-        for (const name of fresh) set.add(name)
-        applied.push({ type: 'join', who: fresh })
-        break
-      }
-      case 'leave': {
-        const gone = who.filter((name) => set.has(name))
-        if (gone.length === 0) {
-          dropped.push({ change, reason: 'not-present' })
-          break
-        }
-        for (const name of gone) set.delete(name)
-        applied.push({ type: 'leave', who: gone })
-        break
-      }
-      case 'move': {
-        if (who.length > 0 && !who.some((name) => set.has(name))) {
-          dropped.push({ change, reason: 'not-present' })
-          break
-        }
-        applied.push({ type: 'move', who, to: change.to })
-        break
-      }
-      case 'activity': {
-        applied.push({ type: 'activity', who, text: change.text })
-        break
-      }
-      case 'intent': {
-        applied.push({ type: 'intent', text: change.text })
-        break
-      }
-      default: {
-        dropped.push({ change, reason: 'unknown-type' })
-      }
-    }
+  const result = applySceneChanges(state ?? {}, changes, Date.now())
+  return {
+    applied: result.applied,
+    dropped: result.dropped,
+    scene: result.scene,
   }
-
-  return { present: [...set], applied, dropped }
 }
 
 /**

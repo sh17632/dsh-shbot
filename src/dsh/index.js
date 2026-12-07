@@ -19,7 +19,7 @@ import { canonPrompt, decideCanonClaim, isAboutUser, parseClaims } from '../core
 import { emotionHint, planFor, postureOf, renderPlan } from '../core/posture.js'
 import { pickAnchors, renderAnchors } from '../core/associate.js'
 import { LENGTH_CAPS, buildJudgePrompt, normalizeDecision, parseJudge, renderDecision, withAskGuard } from '../core/judge.js'
-import { applySceneChanges, detectScene, migrateScene, renderScene, sceneHint } from '../core/scene.js'
+import { applySceneChanges, detectScene, migrateScene, nextTexts, renderScene, sceneHint, sceneTogether } from '../core/scene.js'
 import { buildAnalyzerPrompt, describeChange, parseAnalysis, validateChanges } from '../core/analyzer.js'
 import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, pickGapStrategy, renderGapBlock, renderShortGapNote, trustUserOverScene } from '../core/reconcile.js'
 import { collectDiagnostics } from './diagnostics.js'
@@ -855,7 +855,7 @@ class Runtime {
     const plan = planFor(posture, { recent: this.recentPlans ?? [] })
     let decision = null
     const sceneFile = path.join(this.root, this.config.character.id, 'scene.json')
-    let scene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? null)
+    let scene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? null, this.sceneNames())
 
     // 空白时间对齐：2~20 分钟只加一行，>= 20 分钟才调模型。
     // 失败一律退化成「什么都不加」，绝不影响正常回复。
@@ -910,9 +910,7 @@ class Runtime {
     }
 
     // 在不在同一空间：优先用 analyzer 上一轮的判断，其次才回落到关键词
-    const guessedScene = scene.together === true ? 'together'
-      : scene.together === false ? 'remote'
-        : detectScene((this.history ?? []).slice(-3).map((turn) => `${turn.user ?? turn.userText ?? ''} ${turn.assistant ?? turn.assistantText ?? ''}`).join('\n'))
+    const guessedScene = sceneTogether(scene) ? 'together' : 'remote'
     let judgePrompt = ''
     let judgeRaw = ''
     if (this.config.replyPlan?.useJudge !== false && this.complete) {
@@ -939,8 +937,8 @@ class Runtime {
         if (decision) {
           // 场景以运行时状态为准：analyzer 维护的 together 是权威的，
           // 判断器只在场景没有定论时才自己猜
-          if (scene.together === true || scene.together === false) decision.scene = guessedScene
-          else if (!decision.scene || decision.scene === 'unknown') decision.scene = guessedScene
+          const hasSceneVerdict = typeof scene.togetherOverride === 'boolean'
+          if (hasSceneVerdict || !decision.scene || decision.scene === 'unknown') decision.scene = guessedScene
           if (parseInbound(userText)) decision.ask = 'none'
           if (parseInbound(userText) && !needsReply(userText)) decision.replyTo = ''
           if ((this.askMuteUntil ?? 0) >= this.turnCount || (this.questionStreak ?? 0) >= 2) decision.ask = 'none'
@@ -976,7 +974,7 @@ class Runtime {
     const suppressAsk = Boolean(inbound) || (this.questionStreak ?? 0) >= 2
     if ((scene.updatedAt ?? 0) < (this.lastAssistantAt ?? 0) && this.chain) {
       await Promise.race([this.chain, new Promise((resolve) => setTimeout(resolve, 1500))])
-      scene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? scene)
+      scene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? scene, this.sceneNames())
     }
     let planText = this.config.replyPlan?.enabled === false
       ? ''
@@ -1020,6 +1018,13 @@ class Runtime {
     })
     const composed = compose({
       state: this.state,
+      identity: {
+        her: this.sceneNames().her,
+        him: this.sceneNames().him,
+        others: Object.entries(scene?.entities ?? {})
+          .filter(([name, value]) => name !== this.sceneNames().her && name !== this.sceneNames().him && value?.place)
+          .map(([name]) => name),
+      },
       memories: displayRecords,
       currentValues: currentValuesFrom(this.store.all(), this.profile),
       dayFacts,
@@ -1181,6 +1186,14 @@ class Runtime {
    * 影子分析：读这一轮对话，产出情绪增量 / 场景变化 / 路由信号。
    * 只返回判断结果，不写任何状态；失败一律返回 { ok:false }。
    */
+  /** 场景 v2 按名字分人，角色名从人设里取，不硬编码。 */
+  sceneNames() {
+    return {
+      her: String(this.profile?.name ?? this.config.character?.name ?? '她').trim() || '她',
+      him: String(this.config.character?.playerName ?? '他').trim() || '他',
+    }
+  }
+
   async analyzeTurn({ userText, assistantText, scene, gapText = '' }) {
     const cfg = this.config.analyzer
     if (!cfg?.enabled || !this.complete) return null
@@ -1191,6 +1204,8 @@ class Runtime {
       arousal: this.state?.arousal,
       dominance: this.state?.dominance,
     }
+    // 场景 v2 要按名字分人，这里统一给角色名
+    const names = this.sceneNames()
     const prompt = buildAnalyzerPrompt({
       template: cfg.prompt,
       userText,
@@ -1198,10 +1213,10 @@ class Runtime {
       emotion,
       gapText,
       scene: {
-        place: scene?.place ?? scene?.situation ?? '',
-        present: scene?.present ?? [],
-        activity: scene?.activity ?? '',
-        next: scene?.next ?? null,
+        roles: { her: names.her, him: names.him },
+        entities: scene?.entities ?? {},
+        next: nextTexts(scene?.next ?? []),
+        together: sceneTogether(scene ?? {}),
       },
     })
     const started = Date.now()
@@ -1426,7 +1441,7 @@ class Runtime {
       dbg('loaded')
       const now = Date.now()
       const sceneFile = path.join(this.root, this.config.character.id, 'scene.json')
-      const previousScene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? null)
+      const previousScene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? null, this.sceneNames())
       // analyzer 负责理解这一轮发生了什么；场景由它维护，不再走抽取器
       const analysis = await this.analyzeTurn({
         userText: turn.userText,
@@ -1469,12 +1484,14 @@ class Runtime {
       if (applyScene && analysis?.parsed) {
         const next = applySceneChanges(previousScene, analysis.parsed.changes, now, {
           protect: [this.profile?.name],
+          names: this.sceneNames(),
         })
         const merged = { ...next.scene }
+        // 判断器对「在不在一起」没有定论时，保留原有结论
         if (analysis.parsed.together === true || analysis.parsed.together === false) {
-          merged.together = analysis.parsed.together
-        } else if (previousScene?.together !== undefined) {
-          merged.together = previousScene.together
+          merged.togetherOverride = analysis.parsed.together
+        } else if (typeof previousScene?.togetherOverride === 'boolean') {
+          merged.togetherOverride = previousScene.togetherOverride
         }
         await writeJson(sceneFile, merged).catch(() => {})
         analysis.sceneApplied = next.applied
@@ -1713,7 +1730,7 @@ class Runtime {
     const cfg = this.config.reconcile ?? {}
     const dir = path.join(this.root, this.config.character.id)
     const nowMs = Number(now) || Date.now()
-    const scene = migrateScene((await readJson(path.join(dir, 'scene.json')).catch(() => null)) ?? null)
+    const scene = migrateScene((await readJson(path.join(dir, 'scene.json')).catch(() => null)) ?? null, this.sceneNames())
 
     // 允许用 gapMinutes 伪造空档，测试时不用真等
     const lastTurnAtMs = Number(gapMinutes) > 0

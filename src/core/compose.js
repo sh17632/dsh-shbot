@@ -40,7 +40,7 @@ function orderItems(records, order) {
  *   nowMs?: number,
  * }} input
  */
-export function compose({ state, memories, config, nowMs = Date.now(), currentValues = [], dayFacts = [], canon = [], relations = [], profile = [], gapText = '', lengthMode = 'normal', planText = '', anchorsText = '' }) {
+export function compose({ state, memories, config, nowMs = Date.now(), currentValues = [], dayFacts = [], canon = [], relations = [], profile = [], gapText = '', lengthMode = 'normal', planText = '', anchorsText = '', identity = null }) {
   const injection = config.injection
   const records = toRecords(memories)
 
@@ -111,6 +111,7 @@ export function compose({ state, memories, config, nowMs = Date.now(), currentVa
     ? relations
     : records.filter(isRelationship)).slice(0, 4)
   const mainRecords = records.filter((record) => !isRelationship(record))
+  // [你是谁] 已经在最前面拼过了，这里不再重复
   const blocks = []
   for (const section of injection.sections) {
     const source = section.kinds.includes('fact') ? mainRecords : records
@@ -144,6 +145,16 @@ export function compose({ state, memories, config, nowMs = Date.now(), currentVa
   }
 
   const lines = []
+  // 身份放最前面：场景按人分状态后，模型必须知道「你是千问，对面是何昊燃」
+  if (identity && identity.her) {
+    const identityLines = [`- 你叫 ${identity.her}`]
+    if (identity.him) identityLines.push(`- 正在跟你说话的是 ${identity.him}`)
+    const others = (Array.isArray(identity.others) ? identity.others : []).filter(Boolean)
+    if (others.length > 0) identityLines.push(`- 在场还有：${others.join('、')}`)
+    lines.push('[你是谁]')
+    lines.push(...identityLines)
+    lines.push('')
+  }
   if (config.adult?.enabled && injection.adultTemplate) {
     lines.push('')
     lines.push('[本会话]')

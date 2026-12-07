@@ -9,6 +9,7 @@ import {
   parseAnalysis,
   validateChanges,
 } from '../src/core/analyzer.js'
+import { migrateScene } from '../src/core/scene.js'
 
 function wrap(body) {
   return '```json\n' + JSON.stringify(body) + '\n```'
@@ -90,15 +91,21 @@ test('分析器：intent 完全没有 text 字段被丢弃', () => {
   assert.equal(parsed.dropped[0].reason, 'no-text')
 })
 
-test('分析器：代称不能当在场者，join 因此被丢弃', () => {
-  const parsed = parseAnalysis(wrap({ scene: { changes: [{ type: 'join', who: ['用户'] }] } }))
+test('分析器：join/leave 必须点名，both 被丢弃', () => {
+  const parsed = parseAnalysis(wrap({ scene: { changes: [{ type: 'join', who: 'both' }] } }))
   assert.equal(parsed.changes.length, 0)
   assert.equal(parsed.dropped[0].reason, 'no-who')
 })
 
-test('分析器：who 里的代称被过滤，真名保留', () => {
-  const parsed = parseAnalysis(wrap({ scene: { changes: [{ type: 'leave', who: ['她', '大肥鱼'] }] } }))
-  assert.deepEqual(parsed.changes[0].who, ['大肥鱼'])
+test('分析器：who 归一成角色键，代词也能认', () => {
+  const her = parseAnalysis(wrap({ scene: { changes: [{ type: 'activity', who: '她', text: '醒了' }] } }))
+  assert.equal(her.changes[0].who, 'her')
+  const him = parseAnalysis(wrap({ scene: { changes: [{ type: 'activity', who: '用户', text: '到家' }] } }))
+  assert.equal(him.changes[0].who, 'him')
+  const two = parseAnalysis(wrap({ scene: { changes: [{ type: 'move', who: ['她', '他'], to: '家' }] } }))
+  assert.equal(two.changes[0].who, 'both')
+  const npc = parseAnalysis(wrap({ scene: { changes: [{ type: 'leave', who: '大肥鱼' }] } }))
+  assert.equal(npc.changes[0].who, '大肥鱼')
 })
 
 test('分析器：超过 maxChanges 的事件被丢弃', () => {
@@ -113,48 +120,50 @@ test('分析器：长文本按 maxChars 截断', () => {
   assert.equal(parsed.changes[0].text.length, 10)
 })
 
-test('校验：join 新人成功，重复加入被丢弃', () => {
-  const state = { present: ['何昊燃', '千问'] }
-  const ok = validateChanges(state, [{ type: 'join', who: ['大肥鱼'] }])
-  assert.deepEqual(ok.present, ['何昊燃', '千问', '大肥鱼'])
-  assert.equal(ok.applied.length, 1)
+const NAMES = { her: '千问', him: '何昊燃' }
+const baseScene = () => migrateScene({ place: '展馆', present: ['千问', '何昊燃'] }, NAMES)
 
-  const dup = validateChanges(state, [{ type: 'join', who: ['千问'] }])
+test('校验：join 新人成功，重复加入被丢弃', () => {
+  const ok = validateChanges(baseScene(), [{ type: 'join', who: '大肥鱼' }])
+  assert.equal(ok.applied.length, 1)
+  assert.equal(ok.scene.entities['大肥鱼'].place, '展馆')
+
+  const dup = validateChanges(ok.scene, [{ type: 'join', who: '大肥鱼' }])
   assert.equal(dup.applied.length, 0)
   assert.equal(dup.dropped[0].reason, 'already-present')
 })
 
 test('校验：leave 不在场的人被丢弃', () => {
-  const result = validateChanges({ present: ['何昊燃'] }, [{ type: 'leave', who: ['大肥鱼'] }])
+  const result = validateChanges(baseScene(), [{ type: 'leave', who: '大肥鱼' }])
   assert.equal(result.applied.length, 0)
   assert.equal(result.dropped[0].reason, 'not-present')
 })
 
 test('校验：leave 在场的人成功移除', () => {
-  const result = validateChanges({ present: ['何昊燃', '大肥鱼'] }, [{ type: 'leave', who: ['大肥鱼'] }])
-  assert.deepEqual(result.present, ['何昊燃'])
+  const state = validateChanges(baseScene(), [{ type: 'join', who: '大肥鱼' }]).scene
+  const result = validateChanges(state, [{ type: 'leave', who: '大肥鱼' }])
   assert.equal(result.applied.length, 1)
+  assert.equal(result.scene.entities['大肥鱼'], undefined)
 })
 
-test('校验：move 的人不在场被丢弃', () => {
-  const result = validateChanges({ present: ['千问'] }, [{ type: 'move', who: ['何昊燃'], to: '展馆' }])
+test('校验：move 到原地被丢弃', () => {
+  const result = validateChanges(baseScene(), [{ type: 'move', who: 'her', to: '展馆' }])
   assert.equal(result.applied.length, 0)
-  assert.equal(result.dropped[0].reason, 'not-present')
+  assert.equal(result.dropped[0].reason, 'same-place')
 })
 
-test('校验：连续事件按顺序累积（先离开再换地方）', () => {
-  const result = validateChanges({ present: ['千问'] }, [
-    { type: 'leave', who: ['千问'] },
-    { type: 'move', who: ['千问'], to: '展馆' },
-  ])
+test('校验：move 只改指定的人', () => {
+  const result = validateChanges(baseScene(), [{ type: 'move', who: 'him', to: '家' }])
   assert.equal(result.applied.length, 1)
-  assert.equal(result.dropped[0].reason, 'not-present')
+  assert.equal(result.scene.entities['何昊燃'].place, '家')
+  assert.equal(result.scene.entities['千问'].place, '展馆')
 })
 
-test('校验：不改动传入的状态数组', () => {
-  const state = { present: ['千问'] }
-  validateChanges(state, [{ type: 'join', who: ['大肥鱼'] }])
-  assert.deepEqual(state.present, ['千问'])
+test('校验：不改动传入的状态对象', () => {
+  const state = baseScene()
+  const snapshot = JSON.stringify(state)
+  validateChanges(state, [{ type: 'join', who: '大肥鱼' }])
+  assert.equal(JSON.stringify(state), snapshot)
 })
 
 test('提示词：占位符全部替换', () => {

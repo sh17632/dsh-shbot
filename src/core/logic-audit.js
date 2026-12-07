@@ -93,6 +93,8 @@ function ageDays(iso, now) {
  *   maxPairs?: number,
  * }} input
  */
+import { sceneSnapshot } from './scene.js'
+
 export function auditSession({
   memories = [],
   state = null,
@@ -152,11 +154,12 @@ export function auditSession({
     : 0
   if (scene?.updatedAt && lastTurnAt && lastTurnAt - Number(scene.updatedAt) >= 60_000) {
     const minutes = Math.round((lastTurnAt - Number(scene.updatedAt)) / 60000)
+    const snapshot = sceneSnapshot(scene)
     findings.push({
       level: 'warn',
       code: 'scene-stale',
       title: '场景比最后一轮对话还旧，可能已经过期',
-      detail: `scene 停在「${scene.situation ?? scene.place ?? '（空）'}」，比最后一轮对话早 ${minutes} 分钟`,
+      detail: `scene 停在「${snapshot?.herPlace || snapshot?.herActivity || '（空）'}」，比最后一轮对话早 ${minutes} 分钟`,
     })
   }
 

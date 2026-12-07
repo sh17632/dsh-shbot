@@ -15,6 +15,8 @@
  *   3. 只有 confidence === 'high' 才会产出 advance
  */
 
+import { sceneSnapshot } from './scene.js'
+
 const MAX_TEXT = 20
 const MAX_ITEMS = 3
 
@@ -49,10 +51,13 @@ const RULES = [
  */
 export function buildGapPrompt({ nowMs, lastTurnAtMs = null, scene = null, chatTail = [], anchors = [], mode = 'real' } = {}) {
   const gapMs = lastTurnAtMs ? Math.max(0, nowMs - lastTurnAtMs) : null
-  const together = scene?.together !== false
-  const present = (Array.isArray(scene?.present) ? scene.present : []).map((name) => String(name ?? '').trim()).filter(Boolean)
-  const current = scene?.activity ? `在${scene.place || '某处'}，${scene.activity}` : (scene?.place ? `在${scene.place}` : '不知道')
-  const nextList = Array.isArray(scene?.next) ? scene.next.filter(Boolean) : []
+  const snap = sceneSnapshot(scene)
+  const together = snap.together
+  const present = [snap.her, snap.him, ...snap.others].filter(Boolean)
+  const current = together
+    ? (snap.herActivity ? `在${snap.herPlace || '某处'}，${snap.herActivity}` : (snap.herPlace ? `在${snap.herPlace}` : '不知道'))
+    : `她${snap.herPlace ? `在${snap.herPlace}` : '不知道在哪'}${snap.herActivity ? `，${snap.herActivity}` : ''}；他${snap.himPlace ? `在${snap.himPlace}` : '不知道在哪'}`
+  const nextList = snap.next
   const anchorList = (Array.isArray(anchors) ? anchors : []).map((item) => String(item ?? '').trim()).filter(Boolean).slice(0, 4)
 
   const lines = [
@@ -337,12 +342,13 @@ function describePossible(possible) {
  */
 export function renderGapBlock({ gapMs = null, scene = null, parsed = null, decision = null } = {}) {
   const lines = [`- 距上一条：${formatGap(gapMs)}`]
-  const place = scene?.place ? `在${scene.place}` : ''
-  const activity = scene?.activity ?? ''
-  const together = scene?.together !== false
+  const snap = sceneSnapshot(scene)
+  const place = snap.herPlace ? `在${snap.herPlace}` : ''
+  const activity = snap.herActivity
+  const together = snap.together
   const sceneLabel = together ? '上次' : '上次（她这边）'
   if (place || activity) lines.push(`- ${sceneLabel}：${[place, activity].filter(Boolean).join('，')}`)
-  const nextList = Array.isArray(scene?.next) ? scene.next.filter(Boolean) : []
+  const nextList = snap.next
   if (nextList.length) lines.push(`- 原计划：${nextList.join('；')}`)
 
   const possible = describePossible(parsed?.possible)
@@ -358,7 +364,7 @@ export function renderGapBlock({ gapMs = null, scene = null, parsed = null, deci
       lines.push('- 中间没有对话，你们一直在一起，接着往下说就行')
     }
   } else if (decision?.inject === 'gone') {
-    lines.push(`- 中间没有对话，但肯定已经不在${scene?.place || '原来的地方'}了`)
+    lines.push(`- 中间没有对话，但肯定已经不在${snap.herPlace || '原来的地方'}了`)
     if (possible) lines.push(`- 可能${possible}`)
     lines.push('- 他具体在哪你不知道，别替他编')
   } else if (decision?.inject === 'uncertain') {

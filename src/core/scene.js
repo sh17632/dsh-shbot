@@ -392,9 +392,11 @@ export function applySceneChanges(previous, changes, nowMs = Date.now(), { prote
 
 /* ---------------- 渲染 ---------------- */
 
-function whoLabel(who, roles) {
+function whoLabel(who, roles, text = '') {
   const value = String(who ?? 'both').trim()
   if (!value || value === 'both') return ''
+  // 计划正文里已经点了名，就别再挂一遍「（大肥鱼）」
+  if (text && text.includes(value)) return ''
   if (value === 'her' || value === roles.her) return '（她）'
   if (value === 'him' || value === roles.him) return '（他）'
   return `（${value}）`
@@ -457,7 +459,10 @@ export function renderScene(scene, nowMs = Date.now()) {
     } else {
       const act = herAct || himAct
       if (act) lines.push('- 正在：' + act + timeSuffix(herEntity.since ?? himEntity.since, nowMs))
-      else if (samePlace) lines.push('- 待了：' + timeSuffix(herEntity.since, nowMs).replace(/^（|）$/g, ''))
+      else {
+        const stayed = timeSuffix(herEntity.since ?? himEntity.since, nowMs).replace(/^（|）$/g, '')
+        if (stayed) lines.push('- 待了：' + stayed)
+      }
     }
   } else {
     const herLine = [placeOf(herEntity) ? `在${placeOf(herEntity)}` : '', activityOf(herEntity)].filter(Boolean).join('，')
@@ -469,7 +474,7 @@ export function renderScene(scene, nowMs = Date.now()) {
   }
 
   if (nextList.length > 0) {
-    const grouped = nextList.map((item) => item.text + whoLabel(item.who, current.roles ?? {})).join('；')
+    const grouped = nextList.map((item) => item.text + whoLabel(item.who, current.roles ?? {}, item.text)).join('；')
     lines.push('- 接下来：' + grouped)
   }
   return lines.join('\n')

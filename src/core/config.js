@@ -326,7 +326,9 @@ export const DEFAULTS = {
       { id: 'happy', label: '开心', valence: [0.35, 1], arousal: [0.45, 1] },
       { id: 'cheerful', label: '雀跃', valence: [0.1, 1], arousal: [0.45, 1] },
       { id: 'calm', label: '平静', valence: [0.1, 1], arousal: [0, 0.45] },
-      { id: 'flat', label: '平淡', valence: [-0.15, 1], arousal: [0, 1] },
+      // 中性偏负、但唤醒度高：以前会掉进「平淡」，实际是绷着
+      { id: 'tense', label: '紧绷', valence: [-0.15, 0.1], arousal: [0.55, 1] },
+      { id: 'flat', label: '平淡', valence: [-0.15, 0.1], arousal: [0, 1] },
       { id: 'angry', label: '生气', valence: [-1, -0.25], arousal: [0.45, 1] },
       { id: 'irked', label: '有点烦', valence: [-1, -0.15], arousal: [0.45, 1] },
       { id: 'sad', label: '难过', valence: [-1, -0.15], arousal: [0, 0.45] },

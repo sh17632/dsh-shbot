@@ -46,11 +46,25 @@ export function createPlaceModule() {
     },
 
     /** 场景变了：move / intent 里出现的地点，落成条目 */
-    onSceneChanged({ changes = [], places = [], nowMs = Date.now(), config = {} } = {}) {
+    onSceneChanged({ changes = [], places = [], scene = null, nowMs = Date.now(), config = {} } = {}) {
       if (config?.enabled === false) return null
       const writes = []
       const seen = new Set()
+      const currentName = String(scene?.place ?? scene?.herPlace ?? '').trim()
+      const current = currentName ? findPlace(places, currentName) : null
       for (const change of Array.isArray(changes) ? changes : []) {
+        if (change?.type === 'detail') {
+          // 「去书房」这种：把房间记成当前地点的一处结构
+          const part = String(change?.text ?? '').trim()
+          if (!part || !current) continue
+          if (current.parts?.some((item) => item.name === part)) continue
+          writes.push({
+            type: 'update',
+            id: current.id,
+            place: mergePlace(current, { parts: [{ name: part }] }, nowMs),
+          })
+          continue
+        }
         if (change?.type !== 'move') continue
         const name = String(change?.to ?? '').trim()
         if (!shouldCreatePlace(name)) continue
@@ -66,9 +80,11 @@ export function createPlaceModule() {
           })
           continue
         }
+        // 「星海商场四楼」是「星海商场」的一处——挂上父子关系，别变成两个城
+        const parent = current && name !== current.name && name.startsWith(current.name) ? current.id : null
         writes.push({
           type: 'append',
-          place: normalizePlace({ name, origin: 'imagination', lastSeenAt: nowMs, refCount: 1 }, nowMs),
+          place: normalizePlace({ name, parent, origin: 'imagination', lastSeenAt: nowMs, refCount: 1 }, nowMs),
         })
       }
       return writes.length ? { writes } : null
@@ -83,8 +99,10 @@ export function createPlaceModule() {
       if (!hit) return null
       const decision = decidePlaceFact({ place: hit.place, fact: { text, origin: 'imagination' } })
       if (decision.action === 'skip') return { decision: 'skip', reason: decision.reason }
+      // 确认过的地点不收新细节，先挂起等用户点头
+      if (decision.action === 'pending') return { decision: 'pending', reason: decision.reason }
       return {
-        decision: decision.action === 'pending' ? 'pending' : 'write',
+        decision: 'write',
         reason: decision.reason,
         writes: [{
           type: 'update',

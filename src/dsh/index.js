@@ -1569,6 +1569,7 @@ class Runtime {
           const writes = await this.modules.sceneChanged({
             changes: next.applied,
             places,
+            scene: { place: sceneSnapshot(next.scene).herPlace },
             config: this.config.place ?? {},
             nowMs: now,
           })

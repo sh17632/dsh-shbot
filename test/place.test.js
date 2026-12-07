@@ -171,6 +171,39 @@ test('模块：move 的新地点建条目，已有的累加次数', () => {
   assert.equal(append.place.name, '老街茶馆')
 })
 
+test('模块：子地点自动挂父级', () => {
+  const mod = createPlaceModule()
+  const mall = normalizePlace({ name: '星海商场', refCount: 3 })
+  const out = mod.onSceneChanged({
+    changes: [{ type: 'move', to: '星海商场四楼' }],
+    places: [mall],
+    scene: { place: '星海商场' },
+    config: {},
+  })
+  assert.equal(out.writes.length, 1)
+  assert.equal(out.writes[0].place.parent, mall.id)
+})
+
+test('模块：说了去哪个房间，房间记成结构', () => {
+  const mod = createPlaceModule()
+  const home = normalizePlace({ name: '何昊燃家', refCount: 3 })
+  const out = mod.onSceneChanged({
+    changes: [{ type: 'detail', text: '书房' }],
+    places: [home],
+    scene: { place: '何昊燃家' },
+    config: {},
+  })
+  assert.equal(out.writes[0].place.parts[0].name, '书房')
+})
+
+test('模块：确认过的地点不收新细节，只挂起', () => {
+  const mod = createPlaceModule()
+  const place = normalizePlace({ name: '旧书店', origin: 'confirmed' })
+  const out = mod.onCanonClaim({ claim: { text: '旧书店二楼在卖旧唱片' }, places: [place], config: {} })
+  assert.equal(out.decision, 'pending')
+  assert.equal(out.writes, undefined)
+})
+
 test('模块：设定里提到已知地点就收成细节', () => {
   const mod = createPlaceModule()
   const place = normalizePlace({ name: '老街茶馆' })

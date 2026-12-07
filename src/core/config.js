@@ -137,6 +137,8 @@ export const DEFAULTS = {
     shadow: false,
     maxChanges: 6,
     maxChars: 30,
+    // 「正在做什么」只写动作，不写旁白：太长会变成叙述
+    activityMaxChars: 12,
     // 「接下来」是完整路线，比单个事件长
     intentMaxChars: 80,
     // 推理类模型的 reasoning 也算在 maxTokens 里：预算太小会导致正文为空或截断
@@ -150,8 +152,9 @@ export const DEFAULTS = {
       '   {"type":"join","who":"名字"} 有人进入\n' +
       '   {"type":"leave","who":"名字"} 有人离开\n' +
       '   {"type":"move","who":"her|him|名字","to":"地方"} 谁换了地方\n' +
-      '   {"type":"activity","who":"her|him|名字","text":"在做什么"} 谁换了活动\n' +
+      '   {"type":"activity","who":"her|him|名字","text":"在做什么"} 谁换了活动（只写动作，不超过 12 字，不要写旁白、语气、引语）\n' +
       '   {"type":"intent","text":"回展厅补完那半层；江边拍照","who":"both|her|him"} 接下来还没发生的计划，按先后顺序用「；」分隔；已经发生或正在做的不要再列；取消计划写空字符串\n' +
+      '   计划里某一条已经发生或正在做时，用 intent 重新输出**剩下的**，不要再把它列进去。\n' +
       '   who 用名字，或者 her（她）/ him（用户）；两人一起可以省略 who。\n' +
       '   只要不是两人一起动，就必须写清楚是谁——不要因为一个人移动就把所有人都搬走。\n' +
       '   只是打算去、还没动身，就写 intent，不要写 move。\n' +

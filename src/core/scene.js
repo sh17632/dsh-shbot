@@ -369,6 +369,16 @@ export function applySceneChanges(previous, changes, nowMs = Date.now(), { prote
     }
   }
 
+  // 计划收尾：正在做/已经到的事，就别再挂在「接下来」里
+  const spent = []
+  for (const change of applied) {
+    if (change.type === 'move' && change.to) spent.push(String(change.to).trim())
+    if (change.type === 'activity' && change.text) spent.push(String(change.text).trim())
+  }
+  if (spent.length > 0) {
+    next = next.filter((item) => !spent.some((done) => planSpent(item.text, done)))
+  }
+
   // 人走了就不留空壳（只剩一个 since 不算「在场」）
   for (const [name, value] of Object.entries(entities)) {
     if (name === her || name === him) continue
@@ -388,6 +398,32 @@ export function applySceneChanges(previous, changes, nowMs = Date.now(), { prote
     applied,
     dropped,
   }
+}
+
+/** 最长公共子串长度（字符串都很短，直接暴力）。 */
+function longestCommon(a, b) {
+  const left = String(a ?? '')
+  const right = String(b ?? '')
+  if (!left || !right) return 0
+  let best = 0
+  for (let i = 0; i < left.length; i += 1) {
+    for (let j = 0; j < right.length; j += 1) {
+      let k = 0
+      while (left[i + k] && left[i + k] === right[j + k]) k += 1
+      if (k > best) best = k
+    }
+  }
+  return best
+}
+
+/** 这条计划是不是正在被做／已经做完了。 */
+function planSpent(text, done) {
+  const plan = String(text ?? '').trim()
+  const action = String(done ?? '').trim()
+  if (!plan || !action) return false
+  if (plan.includes(action) || action.includes(plan)) return true
+  // 「去书房」和「往书房走」共享「书房」，算同一件事
+  return plan.length <= 8 && longestCommon(plan, action) >= 2
 }
 
 /* ---------------- 渲染 ---------------- */

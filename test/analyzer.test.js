@@ -108,6 +108,14 @@ test('分析器：who 归一成角色键，代词也能认', () => {
   assert.equal(npc.changes[0].who, '大肥鱼')
 })
 
+test('分析器：activity 只留动作，超长被截断', () => {
+  const parsed = parseAnalysis(wrap({
+    scene: { changes: [{ type: 'activity', who: 'her', text: '正往书房走，嘴上说着这就过去，还回头看了一眼' }] },
+  }), { activityMaxChars: 12 })
+  assert.equal(parsed.changes.length, 1)
+  assert.ok(parsed.changes[0].text.length <= 12)
+})
+
 test('分析器：超过 maxChanges 的事件被丢弃', () => {
   const changes = Array.from({ length: 4 }, (_, index) => ({ type: 'intent', text: `t${index}` }))
   const parsed = parseAnalysis(wrap({ scene: { changes } }), { maxChanges: 2 })

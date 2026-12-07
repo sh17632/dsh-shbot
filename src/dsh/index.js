@@ -1232,6 +1232,7 @@ class Runtime {
         maxChanges: cfg.maxChanges,
         maxChars: cfg.maxChars,
         intentsMaxChars: cfg.intentMaxChars ?? 80,
+        activityMaxChars: cfg.activityMaxChars ?? 12,
       })
       return {
         at: new Date().toISOString(),

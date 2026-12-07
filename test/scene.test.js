@@ -198,6 +198,21 @@ test('变化：非法事件被丢弃，不污染状态', () => {
   assert.equal(result.scene.entities['千问'].place, '展馆')
 })
 
+test('变化：正在做/已经做完的计划从「接下来」里去掉', () => {
+  const base = migrateScene({ place: '家', present: ['千问', '何昊燃'], next: ['去书房'] }, NAMES)
+  const started = applySceneChanges(base, [{ type: 'activity', who: 'her', text: '往书房走' }], Date.now(), { names: NAMES })
+  assert.deepEqual(started.scene.next, [])
+
+  const arrived = applySceneChanges(base, [{ type: 'move', who: 'her', to: '书房' }], Date.now(), { names: NAMES })
+  assert.deepEqual(arrived.scene.next, [])
+})
+
+test('变化：不相干的活动不会清掉计划', () => {
+  const base = migrateScene({ place: '家', next: ['大肥鱼想来家里玩'] }, NAMES)
+  const result = applySceneChanges(base, [{ type: 'activity', who: 'her', text: '喝水' }], Date.now(), { names: NAMES })
+  assert.deepEqual(nextTexts(result.scene.next), ['大肥鱼想来家里玩'])
+})
+
 test('变化：不改传入的状态对象', () => {
   const base = migrateScene({ place: '展馆', present: ['千问', '何昊燃'] }, NAMES)
   const snapshot = JSON.stringify(base)

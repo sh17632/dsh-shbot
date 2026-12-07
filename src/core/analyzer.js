@@ -82,7 +82,7 @@ function normalizeWho(value) {
 }
 
 /** 把模型给的 changes 规整成固定形状；形状不对的直接丢掉。 */
-export function normalizeChanges(input, { maxChanges = 6, maxChars = 30, intentsMaxChars = 80 } = {}) {
+export function normalizeChanges(input, { maxChanges = 6, maxChars = 30, intentsMaxChars = 80, activityMaxChars = 12 } = {}) {
   const list = Array.isArray(input) ? input : []
   const out = []
   const dropped = []
@@ -105,7 +105,8 @@ export function normalizeChanges(input, { maxChanges = 6, maxChars = 30, intents
       }
     }
     if (type === 'activity') {
-      change.text = asString(item?.text).slice(0, maxChars)
+      // 只写动作，别写旁白：实测出现过「正往书房走，嘴上说着这就过去」
+      change.text = asString(item?.text).slice(0, Math.min(activityMaxChars, maxChars))
       if (!change.text) {
         dropped.push({ change: item, reason: 'no-text' })
         continue

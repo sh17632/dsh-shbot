@@ -112,8 +112,12 @@ export function createPlaceModule() {
           })
           continue
         }
-        // 「星海商场四楼」是「星海商场」的一处——挂上父子关系，别变成两个城
-        const parent = current && name !== current.name && name.startsWith(current.name) ? current.id : null
+        // 父级：优先用 analyzer 给的 parent（它知道「客厅在某人家」），
+        // 其次才按名字包含关系推断（「星海商场四楼」属于「星海商场」）
+        const parentName = String(change?.parent ?? '').trim()
+        const explicitParent = parentName ? findPlace(places, parentName) : null
+        const parent = explicitParent?.id
+          ?? (current && name !== current.name && name.startsWith(current.name) ? current.id : null)
         writes.push({
           type: 'append',
           place: normalizePlace({ name, parent, origin: 'imagination', lastSeenAt: nowMs, refCount: 1 }, nowMs),

@@ -103,6 +103,9 @@ export function normalizeChanges(input, { maxChanges = 6, maxChars = 30, intents
         dropped.push({ change: item, reason: 'no-target' })
         continue
       }
+      // 可选：这一处挂在哪个已知地点下面（「客厅」属于「某某家」）
+      const parent = asString(item?.parent).slice(0, 30)
+      if (parent) change.parent = parent
     }
     if (type === 'activity') {
       // 只写动作，别写旁白：实测出现过「正往书房走，嘴上说着这就过去」

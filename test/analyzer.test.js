@@ -116,6 +116,13 @@ test('分析器：activity 只留动作，超长被截断', () => {
   assert.ok(parsed.changes[0].text.length <= 12)
 })
 
+test('分析器：move 可以带 parent', () => {
+  const parsed = parseAnalysis(wrap({ scene: { changes: [{ type: 'move', who: 'her', to: '客厅', parent: '何昊燃家' }] } }))
+  assert.equal(parsed.changes[0].parent, '何昊燃家')
+  const bare = parseAnalysis(wrap({ scene: { changes: [{ type: 'move', who: 'her', to: '客厅' }] } }))
+  assert.equal(bare.changes[0].parent, undefined)
+})
+
 test('分析器：placeDetails 最多 3 条、单条截断', () => {
   const parsed = parseAnalysis(wrap({
     scene: { changes: [] },

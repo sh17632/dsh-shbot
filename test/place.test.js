@@ -220,6 +220,29 @@ test('模块：确认过的地点不收新细节，只挂起', () => {
   assert.equal(out.writes, undefined)
 })
 
+test('模块：move 带 parent 时挂到指定地点下', () => {
+  const mod = createPlaceModule()
+  const home = normalizePlace({ name: '何昊燃家', refCount: 5 })
+  const out = mod.onSceneChanged({
+    changes: [{ type: 'move', to: '客厅', parent: '何昊燃家' }],
+    places: [home],
+    scene: { place: '书房' },
+    config: {},
+  })
+  assert.equal(out.writes[0].place.parent, home.id)
+})
+
+test('模块：parent 名字不在库里就退回空', () => {
+  const mod = createPlaceModule()
+  const out = mod.onSceneChanged({
+    changes: [{ type: 'move', to: '花园', parent: '不存在的地方' }],
+    places: [],
+    scene: { place: '书房' },
+    config: {},
+  })
+  assert.equal(out.writes[0].place.parent, null)
+})
+
 test('模块：想象的空间细节挂到当前地点', () => {
   const mod = createPlaceModule()
   const study = normalizePlace({ name: '书房', refCount: 3 })

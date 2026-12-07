@@ -1259,6 +1259,12 @@ class Runtime {
         entities: scene?.entities ?? {},
         next: nextTexts(scene?.next ?? []),
         together: sceneTogether(scene ?? {}),
+        // 已知地点名：让模型能写对 move 的 parent
+        places: this.store.all()
+          .filter((record) => record.kind === 'place')
+          .map((record) => record.name)
+          .filter(Boolean)
+          .slice(0, 20),
       },
     })
     const started = Date.now()

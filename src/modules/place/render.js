@@ -34,7 +34,16 @@ export function renderPlaceBlock({ place = null, detail = '', places = [], limit
   }
 
   const lines = ['[这个地方]']
-  const where = [...chain.map((item) => item.name), detail].filter(Boolean).join('（') + '）'.repeat(Math.max(0, chain.length + (detail ? 1 : 0) - 1))
+  // 子地名里已经含父地名时不再重复（「星海商场四楼」不要写成「星海商场（星海商场四楼）」）
+  const names = chain.map((item) => item.name)
+  const nested = names.reduce((acc, name) => {
+    const last = acc[acc.length - 1]
+    if (last && name.startsWith(last)) acc[acc.length - 1] = name
+    else acc.push(name)
+    return acc
+  }, [])
+  const whereParts = detail && !nested[nested.length - 1]?.includes(detail) ? [...nested, detail] : nested
+  const where = whereParts.length > 1 ? `${whereParts[0]}（${whereParts.slice(1).join('，')}）` : (whereParts[0] ?? '')
   lines.push(`- 你在：${where}`)
 
   // 目录：祖先的结构 + 当前这一处的子地点

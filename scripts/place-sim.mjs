@@ -130,6 +130,32 @@ const scenes = {
     show(2, out2)
     console.log('  旧书店 facts:', world.places[0].facts.map((fact) => fact.text))
   },
+  async 长跑() {
+    const world = makeWorld()
+    const steps = [
+      { text: '去老街茶馆', changes: [{ type: 'move', to: '老街茶馆' }] },
+      { text: '茶馆二楼靠窗有桌子吗', changes: [], claim: { text: '老街茶馆二楼靠窗有张桌子' } },
+      { text: '老板人多吗', changes: [] },
+      { text: '走吧去星海商场', changes: [{ type: 'move', to: '星海商场' }] },
+      { text: '三楼那家面馆开着没', changes: [], claim: { text: '星海商场三楼有张记面馆' } },
+      { text: '去四楼', changes: [{ type: 'move', to: '星海商场四楼' }] },
+      { text: '四楼有啥', changes: [] },
+      { text: '回茶馆吧', changes: [{ type: 'move', to: '老街茶馆' }] },
+      { text: '上次那张桌子还在吗', changes: [] },
+      { text: '外面下雨了', changes: [{ type: 'move', to: '外面' }] },
+    ]
+    let maxLen = 0
+    for (let i = 0; i < steps.length; i += 1) {
+      const result = await world.turn(steps[i])
+      maxLen = Math.max(maxLen, result.block.length)
+      show(i + 1, result)
+    }
+    console.log('  地点数:', world.places.length, '（「外面」不该建条目）')
+    console.log('  最长注入:', maxLen, '字')
+    for (const place of world.places) {
+      console.log(`    ${place.name}${place.parent ? `（父：${place.parent}）` : ''} parts=${place.parts.length} facts=${place.facts.length} ref=${place.refCount}`)
+    }
+  },
 }
 
 const only = process.argv[2]

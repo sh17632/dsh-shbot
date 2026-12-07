@@ -123,6 +123,14 @@ test('渲染：店铺条目带出父地点层级', () => {
   assert.match(block, /老板瘦/)
 })
 
+test('渲染：子地名已含父地名时不重复', () => {
+  const mall = normalizePlace({ name: '星海商场' })
+  const floor = normalizePlace({ name: '星海商场四楼', parent: mall.id })
+  const block = renderPlaceBlock({ place: floor, places: [mall, floor] })
+  assert.match(block, /- 你在：星海商场四楼/)
+  assert.doesNotMatch(block, /星海商场（星海商场四楼）/)
+})
+
 test('渲染：空地点不输出', () => {
   assert.equal(renderPlaceBlock({ place: null }), '')
 })

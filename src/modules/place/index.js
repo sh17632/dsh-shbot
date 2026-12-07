@@ -30,11 +30,13 @@ export function createPlaceModule() {
       const hit = matchPlace({ text, scene, places })
       if (!hit) return null
       // 只提过一次、又没有任何结构可讲的地点不主动带出来（避免一次性名词刷屏）
+      const hasChildren = places.some((place) => place.parent === hit.place.id)
       const weak = (hit.place.refCount ?? 0) <= 1
         && hit.via === 'text'
         && (hit.place.facts?.length ?? 0) === 0
         && (hit.place.parts?.length ?? 0) === 0
         && !hit.place.parent
+        && !hasChildren
       if (weak && config?.includeWeak !== true) return null
       const block = renderPlaceBlock({
         place: hit.place,

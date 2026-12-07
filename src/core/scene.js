@@ -199,6 +199,14 @@ export function migrateScene(raw, names = {}) {
   const activity = String(scene.activity ?? '').trim() || null
   const since = Number.isFinite(Number(scene.since)) ? Number(scene.since) : null
   const present = Array.isArray(scene.present) ? scene.present.map(asName).filter(Boolean) : []
+  // 名字没传或还是占位符时，从 present 里认出「他」是哪一位
+  if (present.length > 0) {
+    const other = present.find((name) => name !== roles.her)
+    if (other && (!names.him || roles.him === DEFAULT_ROLES.him)) roles.him = other
+    if (!names.her && present.includes(roles.her) === false && roles.her === DEFAULT_ROLES.her) {
+      // 保持默认，不猜她是谁
+    }
+  }
   const people = [...new Set([roles.her, roles.him, ...present])]
   // 旧数据说「不在一起」时，只知道她那边的位置；他的位置是未知
   const apart = scene.together === false
@@ -317,6 +325,8 @@ export function applySceneChanges(previous, changes, nowMs = Date.now(), { prote
           const entity = ensure(name)
           if (entity.place === to) continue
           entity.place = to
+          // 换个地方，原来的「正在做什么」就不成立了
+          entity.activity = null
           entity.since = nowMs
           changed = true
         }
@@ -359,10 +369,10 @@ export function applySceneChanges(previous, changes, nowMs = Date.now(), { prote
     }
   }
 
-  // 人走了就不留空壳
+  // 人走了就不留空壳（只剩一个 since 不算「在场」）
   for (const [name, value] of Object.entries(entities)) {
     if (name === her || name === him) continue
-    if (!value.place && !value.activity && !value.since) delete entities[name]
+    if (!value.place && !value.activity) delete entities[name]
   }
 
   return {

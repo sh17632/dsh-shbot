@@ -1190,7 +1190,7 @@ class Runtime {
   sceneNames() {
     return {
       her: String(this.profile?.name ?? this.config.character?.name ?? '她').trim() || '她',
-      him: String(this.config.character?.playerName ?? '他').trim() || '他',
+      him: String(this.profile?.playerName ?? this.config.character?.playerName ?? '他').trim() || '他',
     }
   }
 

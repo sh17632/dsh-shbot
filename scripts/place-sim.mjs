@@ -67,7 +67,7 @@ const scenes = {
     const steps = [
       { text: '我们去星海商场吧', changes: [{ type: 'move', to: '星海商场' }] },
       { text: '这商场真大', changes: [] },
-      { text: '三楼有家面馆', changes: [], claim: { text: '星海商场三楼有家张记面馆' } },
+      { text: '三楼有家面馆', changes: [], claim: { placeEntry: { name: '张记面馆', parent: '星海商场', part: '三楼' } } },
       { text: '张记面馆开门了吗', changes: [] },
       { text: '面偏咸，老板挺瘦', changes: [], claim: { text: '张记面馆老板瘦，面偏咸' } },
       { text: '走吧，去四楼看电影', changes: [{ type: 'move', to: '星海商场四楼' }] },

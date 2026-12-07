@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 
 import { resolveConfig } from '../core/config.js'
-import { canonPrompt, decideCanonClaim, isAboutUser, parseClaims } from '../core/canon.js'
+import { canonPrompt, decideCanonClaim, isAboutUser, parseClaims, parsePlaces } from '../core/canon.js'
 import { emotionHint, planFor, postureOf, renderPlan } from '../core/posture.js'
 import { pickAnchors, renderAnchors } from '../core/associate.js'
 import { LENGTH_CAPS, buildJudgePrompt, normalizeDecision, parseJudge, renderDecision, withAskGuard } from '../core/judge.js'
@@ -1329,19 +1329,24 @@ class Runtime {
   }
 
   async extractCanon(userText, assistantText) {
-    if (!this.complete) return { raw: 'no-llm', claims: [] }
-    if (this.config.memory?.canon?.enabled === false) return { raw: 'disabled', claims: [] }
+    if (!this.complete) return { raw: 'no-llm', claims: [], places: [] }
+    if (this.config.memory?.canon?.enabled === false) return { raw: 'disabled', claims: [], places: [] }
     try {
+      const knownPlaces = this.store.all().filter((record) => record.kind === 'place')
       const raw = await this.complete({
         system: '你只输出 JSON，不解释。',
-        user: canonPrompt(userText, assistantText),
+        user: canonPrompt(userText, assistantText, { places: knownPlaces }),
         maxTokens: 800,
         timeoutMs: 15000,
       })
-      return { raw: String(raw ?? '').slice(0, 2000), claims: parseClaims(raw).slice(0, this.config.memory?.canon?.maxPerTurn ?? 2) }
+      return {
+        raw: String(raw ?? '').slice(0, 2000),
+        claims: parseClaims(raw).slice(0, this.config.memory?.canon?.maxPerTurn ?? 2),
+        places: parsePlaces(raw).slice(0, 3),
+      }
     } catch (error) {
       this.logger?.warn?.(`[companion] canon extraction failed: ${error?.message ?? error}`)
-      return { raw: 'error: ' + String(error?.message ?? error).slice(0, 200), claims: [] }
+      return { raw: 'error: ' + String(error?.message ?? error).slice(0, 200), claims: [], places: [] }
     }
   }
 
@@ -1658,6 +1663,35 @@ class Runtime {
       if (this.config.memory?.canon?.enabled !== false) {
         const result = await this.extractCanon(turn.userText, assistantText)
         const decisions = result.claims.length > 0 ? await this.writeCanon(result.claims) : []
+      // 地点结构（某处里面有什么）：和设定分开收，走地点模块
+      if ((result.places ?? []).length > 0) {
+        try {
+          const placesNow = this.store.all().filter((record) => record.kind === 'place')
+          for (const entry of result.places) {
+            const out = await this.modules.canonClaim({
+              claim: { placeEntry: entry },
+              places: placesNow,
+              config: this.config.place ?? {},
+              nowMs: Date.now(),
+            })
+            for (const item of Array.isArray(out) ? out : []) {
+              for (const write of Array.isArray(item.writes) ? item.writes : []) {
+                if (write?.type === 'append' && write.place?.name) {
+                  await this.store.append(write.place)
+                  placesNow.push(write.place)
+                } else if (write?.type === 'update' && write.id) {
+                  await this.store.update(write.id, write.place)
+                  const index = placesNow.findIndex((place) => place.id === write.id)
+                  if (index >= 0) placesNow[index] = write.place
+                }
+              }
+            }
+          }
+          if (this.store.flush) await this.store.flush()
+        } catch {
+          // 地点结构收不下不影响设定
+        }
+      }
         await writeJson(path.join(this.root, this.config.character.id, 'last-canon.json'), {
           at: new Date().toISOString(),
           raw: result.raw,

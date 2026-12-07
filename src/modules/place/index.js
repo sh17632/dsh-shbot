@@ -29,8 +29,12 @@ export function createPlaceModule() {
       if (config?.enabled === false) return null
       const hit = matchPlace({ text, scene, places })
       if (!hit) return null
-      // 只提过一次的地点，除非是当前所在的，否则不主动带出来
-      const weak = (hit.place.refCount ?? 0) <= 1 && hit.via === 'text'
+      // 只提过一次、又没有任何结构可讲的地点不主动带出来（避免一次性名词刷屏）
+      const weak = (hit.place.refCount ?? 0) <= 1
+        && hit.via === 'text'
+        && (hit.place.facts?.length ?? 0) === 0
+        && (hit.place.parts?.length ?? 0) === 0
+        && !hit.place.parent
       if (weak && config?.includeWeak !== true) return null
       const block = renderPlaceBlock({
         place: hit.place,
@@ -90,9 +94,42 @@ export function createPlaceModule() {
       return writes.length ? { writes } : null
     },
 
-    /** 设定里提到已知地点 → 收成这个地点的细节 */
+    /** 设定里提到已知地点 → 收成这个地点的细节；或是「某处里面有某处」的结构 */
     onCanonClaim({ claim = null, places = [], nowMs = Date.now(), config = {} } = {}) {
       if (config?.enabled === false) return null
+
+      // 结构：canon 抽出来的 { name, parent, part }
+      const entry = claim?.placeEntry
+      if (entry) {
+        const name = String(entry.name ?? '').trim()
+        const parentName = String(entry.parent ?? '').trim()
+        if (!shouldCreatePlace(name)) return { decision: 'skip', reason: 'vague-name' }
+        if (!shouldCreatePlace(parentName)) return { decision: 'skip', reason: 'vague-parent' }
+        const parent = findPlace(places, parentName)
+        // parent 必须在已知地点里，否则宁可不要——不然会长出一堆孤立条目
+        if (!parent) return { decision: 'skip', reason: 'unknown-parent' }
+        // 自己不能是自己的父级
+        if (parent.name === name) return { decision: 'skip', reason: 'self-parent' }
+        const part = String(entry.part ?? '').trim()
+        const parts = part ? [{ name: part }] : []
+        const existing = findPlace(places, name)
+        if (existing) {
+          return {
+            decision: 'write',
+            reason: 'linked',
+            writes: [{ type: 'update', id: existing.id, place: mergePlace(existing, { parent: parent.id, parts }, nowMs) }],
+          }
+        }
+        return {
+          decision: 'write',
+          reason: 'new-child',
+          writes: [{
+            type: 'append',
+            place: normalizePlace({ name, parent: parent.id, refCount: 1, origin: 'imagination', lastSeenAt: nowMs }, nowMs),
+          }],
+        }
+      }
+
       const text = String(claim?.text ?? '').trim()
       if (!text) return null
       const hit = matchPlace({ text, scene: null, places })

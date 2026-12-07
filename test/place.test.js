@@ -179,6 +179,14 @@ test('模块：move 的新地点建条目，已有的累加次数', () => {
   assert.equal(append.place.name, '老街茶馆')
 })
 
+test('模块：只提过一次、但挂在父地点下的子地点仍然带出来', () => {
+  const mod = createPlaceModule()
+  const mall = normalizePlace({ name: '星海商场', refCount: 5 })
+  const shop = normalizePlace({ name: '张记面馆', parent: mall.id, refCount: 1 })
+  const out = mod.onTurnBefore({ text: '张记面馆开门了吗', scene: { place: '星海商场' }, places: [mall, shop], config: {} })
+  assert.match(out.block, /张记面馆/)
+})
+
 test('模块：子地点自动挂父级', () => {
   const mod = createPlaceModule()
   const mall = normalizePlace({ name: '星海商场', refCount: 3 })
@@ -210,6 +218,44 @@ test('模块：确认过的地点不收新细节，只挂起', () => {
   const out = mod.onCanonClaim({ claim: { text: '旧书店二楼在卖旧唱片' }, places: [place], config: {} })
   assert.equal(out.decision, 'pending')
   assert.equal(out.writes, undefined)
+})
+
+test('模块：设定里的地点结构建子条目', () => {
+  const mod = createPlaceModule()
+  const mall = normalizePlace({ name: '星海商场', refCount: 5 })
+  const out = mod.onCanonClaim({
+    claim: { placeEntry: { name: '张记面馆', parent: '星海商场', part: '三楼' } },
+    places: [mall],
+    config: {},
+  })
+  assert.equal(out.decision, 'write')
+  const created = out.writes[0].place
+  assert.equal(created.name, '张记面馆')
+  assert.equal(created.parent, mall.id)
+})
+
+test('模块：parent 不在已知地点里就丢弃', () => {
+  const mod = createPlaceModule()
+  const mall = normalizePlace({ name: '星海商场' })
+  const out = mod.onCanonClaim({
+    claim: { placeEntry: { name: '某某店', parent: '不存在的商场' } },
+    places: [mall],
+    config: {},
+  })
+  assert.equal(out.decision, 'skip')
+  assert.equal(out.reason, 'unknown-parent')
+})
+
+test('模块：自己不能当自己的父级', () => {
+  const mod = createPlaceModule()
+  const mall = normalizePlace({ name: '星海商场' })
+  const out = mod.onCanonClaim({
+    claim: { placeEntry: { name: '星海商场', parent: '星海商场' } },
+    places: [mall],
+    config: {},
+  })
+  assert.equal(out.decision, 'skip')
+  assert.equal(out.reason, 'self-parent')
 })
 
 test('模块：设定里提到已知地点就收成细节', () => {

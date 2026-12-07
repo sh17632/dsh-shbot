@@ -14,20 +14,26 @@ const USER_PRONOUNS = ['你', '您', '你们', '你俩']
  * 设定抽取提示词：一次同时抽「她自己的世界」和「用户本人的稳定信息」。
  * who 用来分槽：her 进 [她的设定]，user 进 [关于你]。
  */
-export function canonPrompt(userText, assistantText) {
+export function canonPrompt(userText, assistantText, { places = [] } = {}) {
+  const known = (Array.isArray(places) ? places : []).map((place) => String(place?.name ?? '').trim()).filter(Boolean).slice(0, 12)
   return [
     '判断下面这段对话里有没有值得长期记住的设定，分两类：',
     '1) who="her"：角色自己的世界（家庭、朋友、工作、经历、物件、喜好）；',
     '2) who="user"：用户本人的稳定信息（有什么东西、做什么工作、住哪、养什么宠物、口味、习惯）。',
     '规则：',
     '- 不要提取临时状态（今天累了、现在饿了）；',
-    '- 不要提取环境信息：地点、天气、光线明暗、当下的场景布置，这些属于场景，不属于设定；',
+    '- 不要提取天气、光线、当下布置这类临时环境；但「某处里面有某个场所/房间/店铺」属于结构，见 places；',
     '- 不要提取“似乎”“可能”“好像”这类没把握的推测，只写确定的；',
     '- 不要提取已经在对话里发生过的具体事件；',
     '- 每条给一个 topic（2-6 字）和一句 text（不超过 60 字），用第三人称写清楚是谁；',
     '- 用户改口是正常的，同 topic 写最新的那条即可；',
     '- 没有就给空数组。',
-    '只输出 JSON：{"claims":[{"who":"her","topic":"家庭","text":"角色家里的情况"},{"who":"user","topic":"设备","text":"用户拥有的东西"}]}',
+    '3) places：对话里明确说到「某个地方里面有某个场所 / 店铺 / 房间」时记一条：',
+    known.length ? `   parent 只能从这些已知地点里选：${known.join('、')}` : '   没有已知地点时不要输出 places',
+    '   {"name":"张记面馆","parent":"星海商场","part":"三楼"}',
+    '   - 归属说不清、只是路过提到、或者 parent 不在已知列表里 → 不要输出',
+    '   - 「外面」「路上」这类方位词不算地点',
+    '只输出 JSON：{"claims":[{"who":"her","topic":"家庭","text":"角色家里的情况"},{"who":"user","topic":"设备","text":"用户拥有的东西"}],"places":[{"name":"张记面馆","parent":"星海商场","part":"三楼"}]}',
     '',
     '用户：' + String(userText ?? ''),
     '角色：' + String(assistantText ?? ''),
@@ -49,6 +55,27 @@ export function parseClaims(raw) {
         text: String(item?.text ?? '').trim().slice(0, 120),
       }))
       .filter((item) => item.topic && item.text)
+  } catch {
+    return []
+  }
+}
+
+/** 只取 places 那一段（结构：某处里面有什么）。 */
+export function parsePlaces(raw) {
+  const text = String(raw ?? '')
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) return []
+  try {
+    const data = JSON.parse(text.slice(start, end + 1))
+    if (!Array.isArray(data?.places)) return []
+    return data.places
+      .map((item) => ({
+        name: String(item?.name ?? '').trim().slice(0, 30),
+        parent: String(item?.parent ?? '').trim().slice(0, 30),
+        part: String(item?.part ?? '').trim().slice(0, 20),
+      }))
+      .filter((item) => item.name && item.parent)
   } catch {
     return []
   }

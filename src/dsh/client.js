@@ -1681,11 +1681,137 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const inputStyle = {
+      border: '1px solid #ddd', borderRadius: 6, padding: '6px 8px', fontSize: 13, background: '#fff', minWidth: 0,
+    }
+
+    function SchedulePage({ onError }) {
+      const [day, setDay] = useState('')
+      const [items, setItems] = useState([])
+      const [windows, setWindows] = useState([])
+      const [block, setBlock] = useState('')
+      const [busy, setBusy] = useState(false)
+
+      const load = useCallback(async () => {
+        try {
+          const data = await callApi('schedule.get')
+          setDay(data.day ?? '')
+          setItems((data.schedule?.items ?? []).map((item) => ({
+            id: item.id,
+            what: item.what,
+            window: item.window?.[0] ?? '',
+            kind: item.kind,
+            place: item.place ?? '',
+            status: item.status,
+          })))
+          setWindows(data.windows ?? [])
+          setBlock(data.block ?? '')
+        } catch (error) {
+          onError?.(error.message)
+        }
+      }, [onError])
+
+      useEffect(() => { void load() }, [load])
+
+      const patch = (index, next) => setItems((list) => list.map((item, i) => (i === index ? { ...item, ...next } : item)))
+      const remove = (index) => setItems((list) => list.filter((_, i) => i !== index))
+      const add = () => setItems((list) => [...list, { id: '', what: '', window: windows[2] ?? '', kind: 'own', place: '' }])
+
+      const save = async () => {
+        try {
+          setBusy(true)
+          const data = await callApi('schedule.save', {
+            items: items
+              .filter((item) => String(item.what ?? '').trim())
+              .map((item) => ({
+                id: item.id || undefined,
+                what: item.what,
+                window: [item.window, item.window],
+                kind: item.kind,
+                place: item.place,
+              })),
+          })
+          setItems((data.schedule?.items ?? []).map((item) => ({
+            id: item.id, what: item.what, window: item.window?.[0] ?? '', kind: item.kind, place: item.place ?? '', status: item.status,
+          })))
+          setBlock(data.block ?? '')
+        } catch (error) {
+          onError?.(error.message)
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const regenerate = async () => {
+        try {
+          setBusy(true)
+          await callApi('schedule.preview', { force: true })
+          await load()
+        } catch (error) {
+          onError?.(error.message)
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return h('div', null,
+        h('div', { className: 'cmp-card' },
+          h('div', { className: 'cmp-card-title' }, `今天的行程 · ${day}`),
+          h('div', { className: 'cmp-hint' }, '这里改的是「角色今天打算做什么」。改完点保存，下一轮就按这个走。'),
+          items.map((item, index) => h('div', {
+            key: item.id || `new-${index}`,
+            style: { display: 'flex', gap: 6, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' },
+          },
+            h('select', {
+              style: { ...inputStyle, width: 84 },
+              value: item.window,
+              onChange: (event) => patch(index, { window: event.target.value }),
+            }, windows.map((name) => h('option', { key: name, value: name }, name))),
+            h('input', {
+              style: { ...inputStyle, flex: 1, minWidth: 180 },
+              value: item.what,
+              placeholder: '在做什么（具体动作）',
+              onChange: (event) => patch(index, { what: event.target.value }),
+            }),
+            h('select', {
+              style: { ...inputStyle, width: 92 },
+              value: item.kind,
+              onChange: (event) => patch(index, { kind: event.target.value }),
+            },
+              h('option', { value: 'own' }, '自己的事'),
+              h('option', { value: 'routine' }, '日常'),
+              h('option', { value: 'commitment' }, '约定'),
+            ),
+            h('input', {
+              style: { ...inputStyle, width: 120 },
+              value: item.place,
+              placeholder: '地点（可空）',
+              onChange: (event) => patch(index, { place: event.target.value }),
+            }),
+            item.status ? h('span', { className: 'cmp-kind' }, item.status) : null,
+            h('button', { className: 'cmp-link', onClick: () => remove(index) }, '删除'),
+          )),
+          h('div', { style: { display: 'flex', gap: 8, marginTop: 14 } },
+            h('button', { className: 'cmp-btn', onClick: add, disabled: busy }, '＋ 加一条'),
+            h('button', { className: 'cmp-btn', onClick: save, disabled: busy }, busy ? '保存中…' : '保存'),
+            h('button', { className: 'cmp-btn', onClick: regenerate, disabled: busy }, '重新生成'),
+          ),
+        ),
+        block
+          ? h('div', { className: 'cmp-card' },
+              h('div', { className: 'cmp-card-title' }, '注入效果预览'),
+              h('pre', { style: { margin: 0, fontSize: 13, whiteSpace: 'pre-wrap', color: '#333' } }, block),
+            )
+          : null,
+      )
+    }
+
     const SECTIONS = [
       { id: 'sessions', label: '会话', icon: '🗂' },
       { id: 'persona', label: '人设', icon: '👤' },
       { id: 'memory', label: '记忆', icon: '📝' },
       { id: 'emotion', label: '情绪', icon: '♥' },
+      { id: 'schedule', label: '日程', icon: '📅' },
       { id: 'messaging', label: '消息', icon: '💬' },
     ]
 
@@ -1755,7 +1881,9 @@ window.__ModuleLoader__.load({
                 ? h(MemoryPage, { key: sessionKey, data, reload, onError: setError })
                 : section === 'emotion'
                   ? h(EmotionPage, { key: sessionKey, data, reload, onError: setError })
-                  : h(MessagingPage, { onError: setError }),
+                  : section === 'schedule'
+                    ? h(SchedulePage, { key: sessionKey, onError: setError })
+                    : h(MessagingPage, { onError: setError }),
         ),
       )
 

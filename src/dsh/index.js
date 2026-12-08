@@ -27,7 +27,8 @@ import { createRegistry } from '../core/modules.js'
 import { createPlaceModule } from '../modules/place/index.js'
 import { normalizePlace } from '../modules/place/model.js'
 import { createScheduleModule } from '../modules/schedule/index.js'
-import { normalizeSchedule } from '../modules/schedule/model.js'
+import { DEFAULT_WINDOWS, normalizeItem, normalizeSchedule } from '../modules/schedule/model.js'
+import { renderScheduleBlock } from '../modules/schedule/render.js'
 import { SCHEDULE_SYSTEM, buildSchedulePrompt, parseSchedule } from '../modules/schedule/generate.js'
 import { applyScheduleEdits, parseScheduleEdits } from '../modules/schedule/edit.js'
 import { createReconcileModule } from '../modules/reconcile/index.js'
@@ -905,6 +906,9 @@ class Runtime {
       await this.ensureSchedule(now).catch(() => {})
       // 隔得久说明用户离开过，这时过期条目算「她自己做了」而不是「被她带走」
       const userPresent = gapMs !== null && gapMs < 20 * 60_000
+      // 今天有没有聊过：有的话过期约定不算失约
+      const todayKey = this.scheduleDayKey(now)
+      const userActiveToday = turnLog.some((turn) => String(turn?.at ?? '').slice(0, 10) === todayKey)
 
       const injected = await this.modules.turnBefore({
         text: userText,
@@ -918,6 +922,7 @@ class Runtime {
         nowMs: now,
         schedule: this.schedule,
         userPresent,
+        userActiveToday,
         userText,
         emotion: this.state,
         memories: this.store.all()
@@ -2081,6 +2086,48 @@ class Runtime {
     return nextScene
   }
 
+  async scheduleGet() {
+    await this.load()
+    const day = this.scheduleDayKey()
+    const schedule = this.schedule?.date === day ? this.schedule : null
+    return {
+      day,
+      schedule,
+      windows: DEFAULT_WINDOWS,
+      block: schedule?.items?.length
+        ? renderScheduleBlock(schedule, { nowMs: Date.now(), maxChars: this.config.schedule?.maxChars ?? 80 })
+        : '',
+    }
+  }
+
+  /** 设置页保存今日行程：按 id 合并，保留原有状态 */
+  async scheduleSave({ items = [] } = {}) {
+    await this.load()
+    const day = this.scheduleDayKey()
+    const existing = new Map((this.schedule?.items ?? []).map((item) => [item.id, item]))
+    const next = []
+    for (const raw of Array.isArray(items) ? items : []) {
+      const id = String(raw?.id ?? '').trim()
+      const base = id ? existing.get(id) : null
+      const item = normalizeItem({ ...(base ?? {}), ...raw, id: base?.id ?? (id || undefined) }, next.length)
+      if (item) next.push(item)
+    }
+    this.schedule = normalizeSchedule({
+      date: day,
+      items: next,
+      generatedAt: this.schedule?.generatedAt ?? null,
+      editsToday: this.schedule?.editsToday ?? 0,
+    })
+    await writeJson(this.scheduleFile, this.schedule)
+    return {
+      day,
+      schedule: this.schedule,
+      block: this.schedule.items.length
+        ? renderScheduleBlock(this.schedule, { nowMs: Date.now(), maxChars: this.config.schedule?.maxChars ?? 80 })
+        : '',
+    }
+  }
+
   async schedulePreview({ force = false, now = null } = {}) {
     await this.load()
     const nowMs = Number(now) || Date.now()
@@ -2398,7 +2445,13 @@ function createRpcHandler(runtime) {
             chatLimit: Number(payload?.chatLimit) || 50,
             logLimit: Number(payload?.logLimit) || 50,
           }))
-        case 'schedule.preview':
+        case 'schedule.get':
+        // 设置页：读今天的行程（可编辑）
+        return rpcOk(await runtime.scheduleGet())
+      case 'schedule.save':
+        // 设置页：保存今天的行程
+        return rpcOk(await runtime.scheduleSave(payload ?? {}))
+      case 'schedule.preview':
         // 日程预览：强制生成/推进一次，返回日程与注入块，方便离线排查
         return rpcOk(await runtime.schedulePreview(payload ?? {}))
       case 'reconcile.preview':

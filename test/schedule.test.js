@@ -100,6 +100,18 @@ test('推进：用户在场时过期算被带走', () => {
   assert.equal(out.schedule.items[0].status, 'cancelled')
 })
 
+test('推进：当天有过对话时，过期约定不算失约', () => {
+  const schedule = normalizeSchedule({ items: [{ what: '一起吃饭', window: ['晚上'], kind: 'commitment', owner: 'both' }] })
+  const out = advanceSchedule(schedule, {
+    nowIndex: 5,
+    userPresent: false,
+    userActiveToday: true,
+    nowMs: new Date(2026, 11, 8, 23, 45).getTime(),
+  })
+  assert.equal(out.schedule.items[0].status, 'done')
+  assert.equal(out.events[0].type, 'schedule-kept')
+})
+
 test('推进：约定过期且用户没来 → missed，missedBy=him', () => {
   const schedule = normalizeSchedule({ items: [{ what: '一起吃饭', window: ['晚上'], kind: 'commitment', owner: 'both' }] })
   const out = advanceSchedule(schedule, { nowIndex: 5, userPresent: false, nowMs: new Date(2026, 11, 8, 23, 45).getTime() })

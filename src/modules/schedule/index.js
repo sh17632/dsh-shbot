@@ -39,6 +39,7 @@ export function createScheduleModule() {
       schedule = null,
       nowMs = Date.now(),
       userPresent = false,
+      userActiveToday = false,
       config = {},
       complete = null,
       userText = '',
@@ -52,6 +53,7 @@ export function createScheduleModule() {
       const result = advanceSchedule(schedule, {
         nowMs,
         userPresent,
+        userActiveToday,
         graceMinutes: config.graceMinutes ?? 30,
       })
       const out = { report: { changed: result.changed, events: result.events.length } }

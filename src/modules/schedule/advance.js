@@ -20,6 +20,7 @@ export function advanceSchedule(schedule, {
   nowMs = Date.now(),
   nowIndex = null,
   userPresent = false,
+  userActiveToday = false,
   graceMinutes = 30,
   windows = DEFAULT_WINDOWS,
 } = {}) {
@@ -58,8 +59,8 @@ export function advanceSchedule(schedule, {
     changed = true
 
     if (item.kind === 'commitment') {
-      if (userPresent) {
-        // 用户来了，这条约定算被接住了
+      // 当天他来过（有过对话）就不算失约：她不会把「没在窗口里聊天」当成放鸽子
+      if (userPresent || userActiveToday) {
         events.push({ type: 'schedule-kept', item })
         return { ...item, status: 'done' }
       }

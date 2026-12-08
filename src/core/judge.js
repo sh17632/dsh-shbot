@@ -34,7 +34,7 @@ export function buildJudgePrompt({ userText, posture, recentReplies = [], candid
     '- contact.message 用你自己的身份写给对方；不要替用户自称，用户说“我…”时转成“他让我告诉你…”',
     '- 这条消息来自另一个角色 → replyTo: 发件人 label；如果对方只是附和、确认或道别，不填 replyTo',
     '- 判断 scene：最近几轮在同一空间（摸/抱/在身边）→ together；明确异地/电话/发消息 → remote；拿不准 → unknown',
-    '- 判断 ask（本轮能不能提问）：用户只是附和、上一轮已问过、在收尾 → none；需要澄清关键信息 → one；正常 → ok',
+    '- 判断 ask（本轮能不能提问）：用户只是附和、纯确认、在道别 → none；用户给了新信息（时间、地点、打算、经历）但没展开 → one；正常 → ok',
     '- 例：用户让你转告「我很想你」→ message 写「用户说很想你」，不要写成「我很想你」',
     '- 双方在道别、收尾，或连续两轮只是「嗯/好」→ closing: true',
     '- 判断 demand（把这件事回答清楚需要多少信息）：',
@@ -166,7 +166,7 @@ export function renderDecision(decision, plan, { curiosity = '' } = {}) {
   if (decision.scene === 'remote') lines.push('- 场景：你们不在一起。可以用“见面、到、路上”这类说法。')
   if (decision.ask === 'none') lines.push('- 本轮不要提问；用陈述或反应代替。')
   if (decision.ask === 'one') {
-    lines.push('- 本轮最多问一个问题，可以占一条消息；问具体的，不要问「然后呢」。')
+    lines.push('- 本轮最多问一个问题，可以占一条消息；问题要指向具体信息（做什么、什么时候、和谁），不要泛泛地让对方继续。')
     if (curiosity) lines.push(`- 可以问的：${curiosity}`)
   }
   if (decision.ask === 'ok') lines.push('- 可以正常提问。')
@@ -187,13 +187,10 @@ export { MODES, LENGTHS, DEMANDS, WILLINGNESS, LENGTH_CAPS }
 
 /**
  * 用户这句是不是"给了新信息"，而不是单纯附和。
- * 判断器容易把「我可能不会经过那里」这种判成 react/none，好奇心就被压掉了。
+ * 不列词表：纯附和本来就短；长度 + 由判断器给出的 closing 一起决定。
  */
 export function hasNewInfo(text) {
-  const value = String(text ?? '').trim()
-  if (value.length < 6) return false
-  if (/^(嗯+|哦+|好+|行+|可以|知道了|睡吧|晚安|拜拜|算了|没事)[。！!…]*$/.test(value)) return false
-  return true
+  return String(text ?? '').trim().length >= 6
 }
 
 /** 有新信息、又不是收尾时，至少允许问一个 */

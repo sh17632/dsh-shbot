@@ -189,3 +189,11 @@ test('好奇：素材取他的设定，且避开最近说过的', () => {
   assert.match(hint, /上海/)
   assert.doesNotMatch(hint, /相机/)
 })
+
+
+test('好奇：不再靠词表判断附和，长度说话', () => {
+  assert.equal(hasNewInfo('好'), false)
+  assert.equal(hasNewInfo('行吧那就这样'), true)
+  const upgraded = upgradeAsk({ ask: 'none', length: 'tiny', lines: 1, closing: false }, '行吧那就这样')
+  assert.equal(upgraded.ask, 'one')
+})

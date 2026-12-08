@@ -494,4 +494,169 @@ logic-check  → 日程地点未知 / 与 canon 冲突 / 条目超限
 2. 推进依赖时间模式（real / narrative）——时间系统还没实现，先用真实时间
 3. 日程和「约定」同窗冲突时谁赢——目前倾向约定（权重更高）
 
+### 9.16 定稿：实现方案（2026-12-08 晚）
+
+前面对「谁生成日程」列了 A/B/C/D 四种。定稿如下：
+
+| 环节 | 用哪个 | 为什么 |
+|---|---|---|
+| **生成** | **A**：跨天/当天首次，独立调用 | 专注、一天一次、可缓存 |
+| **兜底生成** | **A 再来一次**（当天没日程 + gap ≥ 1h） | 不需要 B，因为推进不依赖 reconcile |
+| **修正** | **canon 顺带抽 `scheduleEdits`** | 她改主意就是一句自然语言，和抽设定同源 |
+| **推进** | **pre-step 确定性推导，零 LLM** | 窗口是否过期是可计算的 |
+| **收口** | **D：每天整理时顺一下** | 不重新生成，只挪/删/合并 |
+| **交互冲突** | **一次 LLM + 权重兜底** | 优先级要看心情和记忆 |
+
+**B 被移除**：推进是确定性的，不需要 reconcile 参与。
+
+#### 9.16.1 修正通道（关键补充）
+
+```json
+{
+  "scheduleEdits": [
+    { "op": "cancel",   "target": "去旧书店", "evidence": "下午不去了" },
+    { "op": "postpone", "target": "去旧书店", "to": "傍晚" },
+    { "op": "add",      "what": "陪你去医院", "window": ["下午"], "with": ["both"], "kind": "commitment" },
+    { "op": "move",     "target": "看电影", "to": "晚上" }
+  ]
+}
+```
+
+规则：
+
+- **每条必须带 `evidence`（对话原话片段）**，没证据不收
+- 一天最多接受 5 次修改，超过就停（防抖）
+- 已 `done` 的不改
+- 同窗冲突：权重高的留、低的 `cancelled`；权重相同则后来者覆盖
+- target 找不到 → 丢弃并记一笔
+
+#### 9.16.2 推进算法（确定性）
+
+```
+对每条 item：
+  windowIndex(item.window) > now      → planned
+  windowIndex 覆盖 now                → doing
+  windowIndex < now 且未 done          → expired
+```
+
+`expired` 之后：
+
+```
+用户在场（本轮有对话）→ cancelled（被用户带走）
+用户不在            → done（她按计划做了），写一条 episode
+```
+
+**日程推进不直接改 scene，而是产出事件：**
+
+```js
+advance() → { items, events: [{ type: 'move', who: 'her', to: '旧书店' }] }
+runtime   → applySceneChanges(events)
+```
+
+scene 仍是唯一的位置真相。
+
+#### 9.16.3 双向失约
+
+```
+commitment + 窗口结束 + 宽限期 30 分钟
+  ├─ 用户没出现 → missedBy: him → trust -0.1 + 记忆 + 下次提
+  └─ 她没出现   → missedBy: her（必须带 reason：权重冲突）→ valence -0.1
+```
+
+她的失约**只能由权重冲突导致**，禁止随机；「忘记」不做（概率 0）。
+
+#### 9.16.4 交互冲突判定（一次 LLM）
+
+只在「用户来了 + 她手上有事」时调：
+
+```
+输入：她的 item（kind/weight/剩余时间）、用户这件事、五维情绪、相关记忆
+输出：{ action: interrupt|postpone|invite|keep, reason, mood }
+失败 → 回退 resolveByWeight（纯函数）
+```
+
+#### 9.16.5 时间源
+
+```js
+const nowForSchedule = time.mode === 'narrative'
+  ? Date.now() + time.offsetMs
+  : Date.now()
+```
+
+时间系统未实现，v1 用真实时间，但这个函数现在就留出来。
+
+#### 9.16.6 文件与接线
+
+```
+src/modules/schedule/
+  index.js      契约：inject { order: 150, position: 'after-now' } + 钩子
+  model.js      数据结构、window 序号、状态判定、权重冲突（纯函数）
+  advance.js    推进 + 事件产出（纯函数）
+  render.js     [她今天] 渲染（<=80 字）
+  generate.js   生成提示词 + 解析（A）
+  edit.js       scheduleEdits 应用（纯函数）
+config.schedule = {
+  enabled: true, maxItems: 4, maxChars: 80,
+  graceMinutes: 30, maxEditsPerDay: 5,
+  windows: ['上午','中午','下午','傍晚','晚上','深夜'],
+  timeSource: 'real',
+}
+runtime:
+  load()        读 schedule.json
+  pre-step      advance → 应用事件 → 注入 [她今天]
+  post          完成项写 episode
+  canon 抽取后  应用 scheduleEdits
+  每天整理后    D 收口（先留接口）
+```
+
+#### 9.16.7 注入格式
+
+```
+[她今天]
+- 已做：去旧书店看了摄影集
+- 正在：在回家的路上
+- 还没：晚上和你吃饭
+```
+
+每段 ≤2 条，每条 ≤20 字，整块 ≤80 字；空段不输出。
+
+#### 9.16.8 测试矩阵
+
+| 层 | 测什么 | 数量 |
+|---|---|---|
+| model | 窗口判定、状态机、权重冲突 | ~10 |
+| advance | 四种 status 迁移、事件产出、用户在场与否 | ~8 |
+| edit | 四种 op、缺证据、冲突、超过上限、done 不改 | ~8 |
+| render | 预算裁剪、空段、三段顺序 | ~5 |
+| generate | 解析脏 JSON、空返回、条目超限 | ~5 |
+| 集成 | 假日程跑一轮 pre-step，检查注入与 scene | ~3 |
+
+#### 9.16.9 实施顺序（五个提交）
+
+| # | 内容 | 验收 |
+|---|---|---|
+| 1 | model + advance + render（纯函数）+ 测试 | 全绿，不接线 |
+| 2 | 接线：load / pre-step / 注入（手动日程可跑） | 手写日程能在注入里看到 |
+| 3 | generate（A）+ 跨天触发 | 跨天自动生成，失败退化为空 |
+| 4 | edit（canon 修正）+ 完成写 episode | 一句"不去了"能改掉日程 |
+| 5 | 双向失约 + 交互冲突（LLM + 兜底） | 迟到/失约有情绪和记忆 |
+
+#### 9.16.10 风险与回滚
+
+| 风险 | 兜底 |
+|---|---|
+| 生成空泛 | 每条必须有 place，且取自地点库；提示词给反例 |
+| 修正抖动 | 证据要求 + 每天上限 5 次 |
+| 日程与 scene 打架 | 日程只产出 move 事件；用户明说时以用户为准 |
+| LLM 空返回 | 复用 completeWithRetry；失败退化为空日程 |
+| 一切失效 | `schedule.enabled = false` → 完全退回现状 |
+
+#### 9.16.11 明确不做
+
+- 时刻表 / 分钟级位置
+- 意外事件（随机插曲）先不做
+- 周计划的自动推导（阶段 5 再说）
+- 跨会话共享日程（每会话独立）
+
+
 

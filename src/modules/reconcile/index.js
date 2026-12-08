@@ -72,6 +72,7 @@ export function createReconcileModule() {
       const startedAt = Date.now()
       let raw = ''
       let attempts = 0
+      let firstEmpty = false
       let error = null
       try {
         const out = await complete({
@@ -83,6 +84,7 @@ export function createReconcileModule() {
         })
         raw = typeof out === 'string' ? out : (out?.raw ?? '')
         attempts = typeof out === 'string' ? 1 : (out?.attempts ?? 1)
+        firstEmpty = typeof out === 'object' && out?.firstEmpty === true
       } catch (err) {
         error = err?.message ?? String(err)
       }
@@ -99,6 +101,7 @@ export function createReconcileModule() {
           gapMs,
           ms: Date.now() - startedAt,
           attempts,
+          firstEmpty,
           error,
           raw: String(raw ?? '').slice(0, 4000),
           parsed,

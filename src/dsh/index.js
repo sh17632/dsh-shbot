@@ -1868,13 +1868,22 @@ class Runtime {
    *
    * @param {{ gapMinutes?: number, now?: number }} payload
    */
-  /** 调模型；空正文时重试一次（推理模型偶尔只吐 reasoning 不吐正文）。 */
+  /**
+   * 调模型；空正文时重试一次。
+   * 推理模型偶尔把 maxTokens 全花在 reasoning 上，正文为空——
+   * 重试时把预算放宽一倍，成功率高一些。
+   */
   async completeWithRetry({ system, user, maxTokens, timeoutMs, retry = true } = {}) {
     const first = await this.complete({ system, user, maxTokens, timeoutMs })
-    if (!retry) return { raw: first, attempts: 1 }
-    if (String(first ?? '').trim()) return { raw: first, attempts: 1 }
-    const second = await this.complete({ system, user, maxTokens, timeoutMs })
-    return { raw: second, attempts: 2 }
+    if (!retry) return { raw: first, attempts: 1, firstEmpty: false }
+    if (String(first ?? '').trim()) return { raw: first, attempts: 1, firstEmpty: false }
+    const second = await this.complete({
+      system,
+      user,
+      maxTokens: Math.min(8192, Math.round((Number(maxTokens) || 2000) * 2)),
+      timeoutMs: Math.min(45000, Math.round((Number(timeoutMs) || 20000) * 1.5)),
+    })
+    return { raw: second, attempts: 2, firstEmpty: true }
   }
 
   async reconcilePreview({ gapMinutes = null, now = null } = {}) {

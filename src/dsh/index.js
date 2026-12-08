@@ -880,18 +880,20 @@ class Runtime {
           gapBlock = renderShortGapNote({ gapMs })
         } else if (strategy === 'reconcile' && this.complete) {
           const chatTail = turnLog.slice(-(reconcileCfg.chatTurns ?? 6)).map((turn) => `他：${turn.user}\n她：${turn.her}`)
-          const prompt = buildGapPrompt({            nowMs: now,
+          const prompt = buildGapPrompt({
+            nowMs: now,
             lastTurnAtMs: lastAt ?? null,
             scene,
             chatTail,
             mode: this.config.time?.mode === 'narrative' ? 'narrative' : 'real',
           })
           const startedAt = Date.now()
-          const raw = await this.complete({
+          const { raw, attempts } = await this.completeWithRetry({
             system: RECONCILE_SYSTEM,
             user: prompt,
-            maxTokens: reconcileCfg.maxTokens ?? 2000,
+            maxTokens: reconcileCfg.maxTokens ?? 3000,
             timeoutMs: reconcileCfg.timeoutMs ?? 20000,
+            retry: reconcileCfg.retryOnEmpty !== false,
           })
           const parsed = parseGapResult(raw)
           const decision = decideReconcile({ parsed })
@@ -903,6 +905,7 @@ class Runtime {
             gapMs,
             gapText,
             ms: Date.now() - startedAt,
+            attempts,
             raw: String(raw ?? '').slice(0, 4000),
             parsed,
             decision,
@@ -1884,6 +1887,15 @@ class Runtime {
    *
    * @param {{ gapMinutes?: number, now?: number }} payload
    */
+  /** 调模型；空正文时重试一次（推理模型偶尔只吐 reasoning 不吐正文）。 */
+  async completeWithRetry({ system, user, maxTokens, timeoutMs, retry = true } = {}) {
+    const first = await this.complete({ system, user, maxTokens, timeoutMs })
+    if (!retry) return { raw: first, attempts: 1 }
+    if (String(first ?? '').trim()) return { raw: first, attempts: 1 }
+    const second = await this.complete({ system, user, maxTokens, timeoutMs })
+    return { raw: second, attempts: 2 }
+  }
+
   async reconcilePreview({ gapMinutes = null, now = null } = {}) {
     await this.load()
     const cfg = this.config.reconcile ?? {}
@@ -1916,13 +1928,17 @@ class Runtime {
     const startedAt = Date.now()
     let raw = ''
     let error = null
+    let attempts = 1
     try {
-      raw = await this.complete({
+      const out = await this.completeWithRetry({
         system: RECONCILE_SYSTEM,
         user: prompt,
-        maxTokens: cfg.maxTokens ?? 1200,
-        timeoutMs: cfg.timeoutMs ?? 12000,
+        maxTokens: cfg.maxTokens ?? 3000,
+        timeoutMs: cfg.timeoutMs ?? 20000,
+        retry: cfg.retryOnEmpty !== false,
       })
+      raw = out.raw
+      attempts = out.attempts
     } catch (err) {
       error = err?.message ?? String(err)
     }
@@ -1934,6 +1950,7 @@ class Runtime {
     const report = {
       at: new Date(nowMs).toISOString(),
       gapMs,
+      attempts,
       gapText: formatGap(gapMs),
       promptChars: prompt.length,
       ms,

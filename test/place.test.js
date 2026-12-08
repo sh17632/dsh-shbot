@@ -212,12 +212,11 @@ test('模块：说了去哪个房间，房间记成结构', () => {
   assert.equal(out.writes[0].place.parts[0].name, '书房')
 })
 
-test('模块：确认过的地点不收新细节，只挂起', () => {
+test('模块：canon 文本不再写进地点细节', () => {
   const mod = createPlaceModule()
   const place = normalizePlace({ name: '旧书店', origin: 'confirmed' })
   const out = mod.onCanonClaim({ claim: { text: '旧书店二楼在卖旧唱片' }, places: [place], config: {} })
-  assert.equal(out.decision, 'pending')
-  assert.equal(out.writes, undefined)
+  assert.equal(out, null)
 })
 
 test('模块：move 带 parent 时挂到指定地点下', () => {
@@ -300,10 +299,11 @@ test('模块：自己不能当自己的父级', () => {
   assert.equal(out.reason, 'self-parent')
 })
 
-test('模块：设定里提到已知地点就收成细节', () => {
+test('模块：设定句子不会污染地点细节', () => {
   const mod = createPlaceModule()
-  const place = normalizePlace({ name: '老街茶馆' })
+  const place = normalizePlace({ name: '老街茶馆', refCount: 2 })
   const out = mod.onCanonClaim({ claim: { text: '老街茶馆二楼靠窗有张桌子' }, places: [place], config: {} })
-  assert.equal(out.decision, 'write')
-  assert.equal(out.writes[0].place.facts[0].text, '老街茶馆二楼靠窗有张桌子')
+  assert.equal(out, null)
+  assert.equal(place.facts.length, 0)
 })
+

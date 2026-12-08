@@ -162,23 +162,10 @@ export function createPlaceModule() {
         }
       }
 
-      const text = String(claim?.text ?? '').trim()
-      if (!text) return null
-      const hit = matchPlace({ text, scene: null, places })
-      if (!hit) return null
-      const decision = decidePlaceFact({ place: hit.place, fact: { text, origin: 'imagination' } })
-      if (decision.action === 'skip') return { decision: 'skip', reason: decision.reason }
-      // 确认过的地点不收新细节，先挂起等用户点头
-      if (decision.action === 'pending') return { decision: 'pending', reason: decision.reason }
-      return {
-        decision: 'write',
-        reason: decision.reason,
-        writes: [{
-          type: 'update',
-          id: hit.place.id,
-          place: mergePlace(hit.place, { facts: [{ text, origin: 'imagination', at: nowMs }] }, nowMs),
-        }],
-      }
+      // 普通设定不再写进地点细节：
+      // 细节只从 analyzer 的 placeDetails 来（她描述空间时），
+      // 结构只从 canon 的 places 字段来。设定句子混进来会污染地点库。
+      return null
     },
   }
 }

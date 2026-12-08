@@ -2481,7 +2481,7 @@ function createRpcHandler(runtime) {
           }))
         case 'schedule.get':
         // 设置页：读今天的行程（可编辑）
-        return rpcOk(await runtime.scheduleGet())
+        return rpcOk(await runtime.scheduleGet(payload ?? {}))
       case 'schedule.save':
         // 设置页：保存今天的行程
         return rpcOk(await runtime.scheduleSave(payload ?? {}))

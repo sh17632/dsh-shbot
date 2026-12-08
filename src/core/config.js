@@ -213,13 +213,6 @@ export const DEFAULTS = {
     generateTimeoutMs: 20000,
   },
 
-  // 好奇心：她心里欠着的问题（不是每轮判断"能不能问"）
-  curiosity: {
-    enabled: true,
-    // 清单上限（模型里也有，这里给配置一份）
-    maxQuestions: 8,
-  },
-
   // 空白时间对齐器（归纳器 B 部分）。
   // 目前只通过 RPC / 设置页手动跑，不在主线里运行：等测试稳定再接进 agent/pre-step。
   reconcile: {

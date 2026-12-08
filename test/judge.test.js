@@ -127,19 +127,6 @@ test('判断：contact 提示词要求不替用户自称', () => {
   assert.match(prompt, /他让我告诉你/)
 })
 
-test('判断：ask 解析与渲染', () => {
-  const decision = parseJudge('{"mode":"answer","demand":"some","willingness":"normal","ask":"none","topic":""}')
-  assert.equal(decision.ask, 'none')
-  assert.match(renderDecision(decision, {}), /不要提问/)
-  const one = parseJudge('{"mode":"answer","demand":"some","willingness":"normal","ask":"one","topic":""}')
-  assert.match(renderDecision(one, {}), /最多问一个问题/)
-})
-
-test('判断：ask 缺省为 one', () => {
-  const decision = parseJudge('{"mode":"answer","demand":"some","willingness":"normal","topic":""}')
-  assert.equal(decision.ask, 'one')
-})
-
 test('兜底：判断器失败时互通消息仍禁止提问', () => {
   const text = withAskGuard('本轮表达：短', true)
   assert.match(text, /不要提问/)

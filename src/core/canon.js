@@ -54,12 +54,7 @@ export function canonPrompt(userText, assistantText, {
     '   - 角色主动说自己打算做什么、或改了主意，也算（用 add 记下来）',
     '   - 说到别的日期就用 date 写清楚；没写默认今天',
     '   - 每条必须带 evidence（对话原话片段），没有原话就不要输出',
-    '5) followUps：他提到、但没展开的事，最多 2 条（这是角色之后会想知道的）：',
-    '   {"about":"上海","question":"你去上海上什么课","salience":0.6}',
-    '   - about 写 2~6 个字的话题词，用来判断什么时候问；',
-    '   - 只收他主动提到、但没说清的事；不要编造他没说过的话题；',
-    '   - 已经问过、或者已经说清楚的，不要输出；',
-    '只输出 JSON：{"claims":[{"who":"her","topic":"家庭","text":"角色家里的情况"},{"who":"user","topic":"设备","text":"用户拥有的东西"}],"places":[{"name":"张记面馆","parent":"星海商场","part":"三楼"}],"scheduleEdits":[],"followUps":[]}',
+    '只输出 JSON：{"claims":[{"who":"her","topic":"家庭","text":"角色家里的情况"},{"who":"user","topic":"设备","text":"用户拥有的东西"}],"places":[{"name":"张记面馆","parent":"星海商场","part":"三楼"}],"scheduleEdits":[]}',
     '',
     '用户：' + String(userText ?? ''),
     '角色：' + String(assistantText ?? ''),
@@ -102,28 +97,6 @@ export function parsePlaces(raw) {
         part: String(item?.part ?? '').trim().slice(0, 20),
       }))
       .filter((item) => item.name && item.parent)
-  } catch {
-    return []
-  }
-}
-
-/** 他提到但没展开的事：她之后会想知道 */
-export function parseFollowUps(raw) {
-  const text = String(raw ?? '')
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end <= start) return []
-  try {
-    const data = JSON.parse(text.slice(start, end + 1))
-    if (!Array.isArray(data?.followUps)) return []
-    return data.followUps
-      .map((item) => ({
-        about: String(item?.about ?? '').trim().slice(0, 20),
-        question: String(item?.question ?? '').trim().slice(0, 40),
-        salience: Number(item?.salience),
-      }))
-      .filter((item) => item.about && item.question)
-      .slice(0, 2)
   } catch {
     return []
   }

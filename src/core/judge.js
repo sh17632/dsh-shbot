@@ -13,7 +13,6 @@
 const MODES = ['answer', 'react', 'ask', 'share', 'deflect']
 const LENGTHS = ['tiny', 'short', 'normal', 'long']
 const DEMANDS = ['high', 'some', 'none']
-const ASK_LEVELS = ['none', 'one', 'ok']
 const SCENES = ['together', 'remote', 'unknown']
 const WILLINGNESS = ['high', 'normal', 'low']
 
@@ -25,7 +24,6 @@ export function buildJudgePrompt({ userText, posture, recentReplies = [], candid
     '- 用户在问实时信息（价格、新闻、天气、赛事、股价），或你不确定的具体事实 → search: true',
     '- 用户只是表达情绪、开玩笑、发得很短 → mode: react',
     '- 用户在问事实 → mode: answer',
-    '- 上一轮已经追问过 → 不要连续 ask',
     '- 如果用户这句话和最近对话里角色说过的事实矛盾，或明显在纠正一个正确信息 → conflict: true，并在 conflictWith 写一句冲突点',
     '- 用户说的地点、在场的人、正在做的事，如果和 [现在] 明显不一致 → conflict: true，conflictWith 写清分歧（例如“他说在博物馆，实际在奶茶店”）',
     '- 但如果 [信号] 里「距上一条」超过 20 分钟，[现在] 只是上次的估计、早就可能变了：用户说什么就以用户为准，不要拿 [现在] 反驳',
@@ -34,7 +32,6 @@ export function buildJudgePrompt({ userText, posture, recentReplies = [], candid
     '- contact.message 用你自己的身份写给对方；不要替用户自称，用户说“我…”时转成“他让我告诉你…”',
     '- 这条消息来自另一个角色 → replyTo: 发件人 label；如果对方只是附和、确认或道别，不填 replyTo',
     '- 判断 scene：最近几轮在同一空间（摸/抱/在身边）→ together；明确异地/电话/发消息 → remote；拿不准 → unknown',
-    '- 判断 ask（本轮能不能提问）：用户只是附和、纯确认、在道别 → none；用户给了新信息（时间、地点、打算、经历）但没展开 → one；正常 → ok',
     '- 例：用户让你转告「我很想你」→ message 写「用户说很想你」，不要写成「我很想你」',
     '- 双方在道别、收尾，或连续两轮只是「嗯/好」→ closing: true',
     '- 判断 demand（把这件事回答清楚需要多少信息）：',
@@ -57,7 +54,7 @@ export function buildJudgePrompt({ userText, posture, recentReplies = [], candid
     `用户：${userText}`,
     '',
     '输出格式（必须包含 demand 和 willingness，不要输出 length）：',
-    '{"mode":"answer","demand":"some","willingness":"normal","search":false,"closing":false,"conflict":false,"conflictWith":"","ask":"one","scene":"unknown","contact":null,"replyTo":"","topic":"","anchor":-1,"reason":"≤10字"}',
+    '{"mode":"answer","demand":"some","willingness":"normal","search":false,"closing":false,"conflict":false,"conflictWith":"","scene":"unknown","contact":null,"replyTo":"","topic":"","anchor":-1,"reason":"≤10字"}',
   ]
   return lines.filter(Boolean).join('\n')
 }
@@ -98,8 +95,7 @@ export function parseJudge(raw) {
       ? { to: String(data.contact.to).trim().slice(0, 120), message: String(data.contact.message ?? '').trim().slice(0, 300) }
       : null,
     replyTo: String(data.replyTo ?? '').trim().slice(0, 120),
-    ask: ASK_LEVELS.includes(data.ask) ? data.ask : 'one',
-    scene: SCENES.includes(data.scene) ? data.scene : 'unknown',
+      scene: SCENES.includes(data.scene) ? data.scene : 'unknown',
     topic,
     anchor,
     reason: String(data.reason ?? '').trim().slice(0, 30),
@@ -131,7 +127,6 @@ export function normalizeDecision(decision) {
     if (next.length === 'normal') next.length = 'short'
     next.lines = 1
   }
-  if (next.closing) next.ask = 'none'
   if (next.mode === 'react') {
     if (next.length === 'long') next.length = 'normal'
     if (next.length === 'normal') next.length = 'short'
@@ -164,12 +159,6 @@ export function renderDecision(decision, plan) {
   }
   if (decision.scene === 'together') lines.push('- 场景：你们现在在一起。不要用“到、迟到、见面、过来”这类异地措辞。')
   if (decision.scene === 'remote') lines.push('- 场景：你们不在一起。可以用“见面、到、路上”这类说法。')
-  if (decision.ask === 'none') lines.push('- 本轮不要提问；用陈述或反应代替。')
-  // 只有「这轮允许问一个」时才提醒，避免每轮都催
-  if (decision.ask === 'one') {
-    lines.push('- 本轮最多问一个问题，可以占一条消息；问题要指向具体信息（做什么、什么时候、和谁），不要泛泛地让对方继续。')
-  }
-  if (decision.ask === 'ok') lines.push('- 可以正常提问，但这轮没必要时就别问。')
   if (decision.conflict) {
     lines.push(`- 他这句和之前的信息不一致${decision.conflictWith ? `（${decision.conflictWith}）` : ''}：先指出来，不要顺着改口。`)
   }

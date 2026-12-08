@@ -197,3 +197,10 @@ test('好奇：不再靠词表判断附和，长度说话', () => {
   const upgraded = upgradeAsk({ ask: 'none', length: 'tiny', lines: 1, closing: false }, '行吧那就这样')
   assert.equal(upgraded.ask, 'one')
 })
+
+
+test('好奇：上一轮刚问过就不升级（隔一轮）', () => {
+  const base = { ask: 'none', length: 'tiny', lines: 1, closing: false }
+  assert.equal(upgradeAsk(base, '我可能不会经过那里', { allow: false }).ask, 'none')
+  assert.equal(upgradeAsk(base, '我可能不会经过那里', { allow: true }).ask, 'one')
+})

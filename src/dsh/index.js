@@ -990,8 +990,9 @@ class Runtime {
         })
         judgeRaw = String(raw ?? '').slice(0, 300)
         decision = normalizeDecision(parseJudge(raw))
-        // 他这句给了新信息时，别把提问一律压掉（判断器容易把陈述判成 react/none）
-        decision = upgradeAsk(decision, userText)
+        // 他这句给了新信息时，隔一轮放行一次提问（上一轮刚问过就压住）
+        decision = upgradeAsk(decision, userText, { allow: (this.questionStreak ?? 0) === 0 })
+        if ((this.questionStreak ?? 0) >= 2) decision = { ...decision, ask: 'none' }
         if (decision) {
           // 场景以运行时状态为准：analyzer 维护的 together 是权威的，
           // 判断器只在场景没有定论时才自己猜

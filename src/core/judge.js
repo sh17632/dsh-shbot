@@ -165,12 +165,12 @@ export function renderDecision(decision, plan, { curiosity = '' } = {}) {
   if (decision.scene === 'together') lines.push('- 场景：你们现在在一起。不要用“到、迟到、见面、过来”这类异地措辞。')
   if (decision.scene === 'remote') lines.push('- 场景：你们不在一起。可以用“见面、到、路上”这类说法。')
   if (decision.ask === 'none') lines.push('- 本轮不要提问；用陈述或反应代替。')
+  // 只有「这轮允许问一个」时才给可问素材，避免每轮都塞一条
   if (decision.ask === 'one') {
     lines.push('- 本轮最多问一个问题，可以占一条消息；问题要指向具体信息（做什么、什么时候、和谁），不要泛泛地让对方继续。')
     if (curiosity) lines.push(`- 可以问的：${curiosity}`)
   }
-  if (decision.ask === 'ok') lines.push('- 可以正常提问。')
-  if (decision.ask === 'ok' && curiosity) lines.push(`- 可以问的：${curiosity}`)
+  if (decision.ask === 'ok') lines.push('- 可以正常提问，但这轮没必要时就别问。')
   if (decision.conflict) {
     lines.push(`- 他这句和之前的信息不一致${decision.conflictWith ? `（${decision.conflictWith}）` : ''}：先指出来，不要顺着改口。`)
   }
@@ -193,9 +193,10 @@ export function hasNewInfo(text) {
   return String(text ?? '').trim().length >= 6
 }
 
-/** 有新信息、又不是收尾时，至少允许问一个 */
-export function upgradeAsk(decision, userText) {
+/** 有新信息、又不是收尾时，最多隔一轮放行一次提问 */
+export function upgradeAsk(decision, userText, { allow = true } = {}) {
   if (!decision || decision.closing) return decision
+  if (!allow) return decision
   if (decision.ask !== 'none') return decision
   if (!hasNewInfo(userText)) return decision
   const next = { ...decision, ask: 'one' }

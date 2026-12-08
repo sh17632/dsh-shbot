@@ -1045,10 +1045,14 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function MessagingPage({ onError }) {
+    function MessagingPage({ data, onError }) {
       const [draft, setDraft] = useState(null)
       const [status, setStatus] = useState('idle')
       const skipRef = useRef(true)
+      const busPeers = useMemo(
+        () => (data?.peers ?? []).filter((peer) => peer && peer.id && peer.id !== data?.characterId),
+        [data],
+      )
 
       useEffect(() => {
         callApi('settings.get').then((value) => setDraft(value)).catch((error) => onError(error.message))
@@ -1883,7 +1887,7 @@ window.__ModuleLoader__.load({
                   ? h(EmotionPage, { key: sessionKey, data, reload, onError: setError })
                   : section === 'schedule'
                     ? h(SchedulePage, { key: sessionKey, onError: setError })
-                    : h(MessagingPage, { onError: setError }),
+                    : h(MessagingPage, { data, onError: setError }),
         ),
       )
 

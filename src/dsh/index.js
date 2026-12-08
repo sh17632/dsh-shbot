@@ -2323,6 +2323,7 @@ class Runtime {
       },
       label: labelFor(this.state, this.config).label,
       expression: expressionFor(this.state, this.config),
+      peers: await this.busPeers().catch(() => []),
     }
   }
 

@@ -1360,11 +1360,18 @@ class Runtime {
     if (this.config.memory?.canon?.enabled === false) return { raw: 'disabled', claims: [], places: [], edits: [] }
     try {
       const knownPlaces = this.store.all().filter((record) => record.kind === 'place')
+      const today = this.scheduleDayKey()
+      const tomorrow = this.scheduleDayKey(Date.now() + 86_400_000)
+      const todaySchedule = this.schedule?.date === today ? this.schedule : await this.readScheduleFor(today)
+      const tomorrowSchedule = await this.readScheduleFor(tomorrow)
       const raw = await this.complete({
         system: '你只输出 JSON，不解释。',
         user: canonPrompt(userText, assistantText, {
           places: knownPlaces,
-          schedule: this.schedule?.items ?? [],
+          schedule: todaySchedule?.items ?? [],
+          scheduleTomorrow: tomorrowSchedule?.items ?? [],
+          today,
+          tomorrow,
         }),
         // 推理模型的 reasoning 也算在 maxTokens 里，800 时出现过空正文
         maxTokens: 1500,
@@ -1784,20 +1791,40 @@ class Runtime {
           // 地点结构收不下不影响设定
         }
       }
-        // 日程修正：她说「不去了」之类的，带证据才收
-        if ((result.edits ?? []).length > 0 && this.schedule) {
+        // 日程修正：她说「明天下午去馆里」这种也算，按日期分组落到对应那天
+        if ((result.edits ?? []).length > 0) {
           try {
-            const applied = applyScheduleEdits(this.schedule, result.edits, {
-              maxEditsPerDay: this.config.schedule?.maxEditsPerDay ?? 5,
-            })
-            if (applied.applied.length > 0) {
-              await this.saveScheduleFor(applied.schedule)
+            const groups = new Map()
+            for (const edit of result.edits) {
+              const day = this.scheduleEditDate(edit.date, now)
+              if (!groups.has(day)) groups.set(day, [])
+              groups.get(day).push(edit)
+            }
+            const appliedAll = []
+            const skippedAll = []
+            for (const [day, edits] of groups) {
+              let base = day === this.scheduleDayKey(now) && this.schedule?.date === day
+                ? this.schedule
+                : await this.readScheduleFor(day)
+              if (!base) {
+                if (!edits.some((edit) => edit.op === 'add')) {
+                  for (const edit of edits) skippedAll.push({ edit, reason: 'no-schedule' })
+                  continue
+                }
+                base = normalizeSchedule({ date: day, items: [] })
+              }
+              const applied = applyScheduleEdits(base, edits, {
+                maxEditsPerDay: this.config.schedule?.maxEditsPerDay ?? 5,
+              })
+              if (applied.applied.length > 0) await this.saveScheduleFor(applied.schedule)
+              appliedAll.push(...applied.applied)
+              skippedAll.push(...applied.skipped)
             }
             void writeJson(path.join(this.root, this.config.character.id, 'last-schedule-edit.json'), {
               at: new Date().toISOString(),
               edits: result.edits,
-              applied: applied.applied.length,
-              skipped: applied.skipped,
+              applied: appliedAll.length,
+              skipped: skippedAll,
             }).catch(() => {})
           } catch {
             // 修正失败不影响设定
@@ -2111,6 +2138,21 @@ class Runtime {
   }
 
   /** 读某一天的行程（默认今天）；过去的日期只读也能看 */
+  /** 「今天 / 明天 / 后天 / 2026-12-09」→ 具体日期 */
+  scheduleEditDate(value, nowMs = Date.now()) {
+    const text = String(value ?? '').trim()
+    const shift = (days) => {
+      const date = new Date(nowMs)
+      date.setDate(date.getDate() + days)
+      return this.scheduleDayKey(date.getTime())
+    }
+    if (!text || text === '今天' || text === '今日') return shift(0)
+    if (text === '明天' || text === '明日') return shift(1)
+    if (text === '后天') return shift(2)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text
+    return shift(0)
+  }
+
   async scheduleGet({ date = null } = {}) {
     await this.load()
     const day = String(date ?? '').trim() || this.scheduleDayKey()

@@ -14,9 +14,19 @@ const USER_PRONOUNS = ['你', '您', '你们', '你俩']
  * 设定抽取提示词：一次同时抽「她自己的世界」和「用户本人的稳定信息」。
  * who 用来分槽：her 进 [她的设定]，user 进 [关于你]。
  */
-export function canonPrompt(userText, assistantText, { places = [], schedule = [] } = {}) {
+export function canonPrompt(userText, assistantText, {
+  places = [],
+  schedule = [],
+  scheduleTomorrow = [],
+  today = '',
+  tomorrow = '',
+} = {}) {
   const known = (Array.isArray(places) ? places : []).map((place) => String(place?.name ?? '').trim()).filter(Boolean).slice(0, 12)
-  const today = (Array.isArray(schedule) ? schedule : [])
+  const todayItems = (Array.isArray(schedule) ? schedule : [])
+    .map((item) => String(item?.what ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 6)
+  const tomorrowItems = (Array.isArray(scheduleTomorrow) ? scheduleTomorrow : [])
     .map((item) => String(item?.what ?? '').trim())
     .filter(Boolean)
     .slice(0, 6)
@@ -37,11 +47,13 @@ export function canonPrompt(userText, assistantText, { places = [], schedule = [
     '   {"name":"张记面馆","parent":"星海商场","part":"三楼"}',
     '   - 归属说不清、只是路过提到、或者 parent 不在已知列表里 → 不要输出',
     '   - 「外面」「路上」这类方位词不算地点',
-    '4) scheduleEdits：对话里明确改变了今天的安排时，最多 3 条：',
-    today.length > 0 ? `   今天的安排：${today.join('、')}` : '   今天还没有安排，只有出现「答应做某事」才算 add',
-    '   {"op":"cancel|postpone|move|add","target":"要改的那条","to":"新的时段","what":"新安排","window":["时段"],"evidence":"对话里的原话片段"}',
-    '   - 每条必须带 evidence，没有原话就不要输出',
-    '   - 只是聊到、没有真的改动 → 不要输出',
+    '4) scheduleEdits：对话里明确改变了安排时，最多 3 条：',
+    todayItems.length > 0 ? `   今天（${today || '今天'}）的安排：${todayItems.join('、')}` : '   今天还没有安排',
+    tomorrowItems.length > 0 ? `   明天（${tomorrow || '明天'}）的安排：${tomorrowItems.join('、')}` : '',
+    '   {"op":"cancel|postpone|move|add","date":"今天|明天|YYYY-MM-DD","target":"要改的那条","to":"新的时段","what":"新安排","window":["时段"],"evidence":"对话里的原话片段"}',
+    '   - 角色主动说自己打算做什么、或改了主意，也算（用 add 记下来）',
+    '   - 说到别的日期就用 date 写清楚；没写默认今天',
+    '   - 每条必须带 evidence（对话原话片段），没有原话就不要输出',
     '只输出 JSON：{"claims":[{"who":"her","topic":"家庭","text":"角色家里的情况"},{"who":"user","topic":"设备","text":"用户拥有的东西"}],"places":[{"name":"张记面馆","parent":"星海商场","part":"三楼"}],"scheduleEdits":[]}',
     '',
     '用户：' + String(userText ?? ''),

@@ -28,6 +28,7 @@ export function parseScheduleEdits(raw) {
     return list
       .map((item) => ({
         op: String(item?.op ?? '').trim(),
+        date: String(item?.date ?? '').trim().slice(0, 10),
         target: String(item?.target ?? '').trim().slice(0, 30),
         what: String(item?.what ?? '').trim().slice(0, 40),
         to: String(item?.to ?? '').trim().slice(0, 10),

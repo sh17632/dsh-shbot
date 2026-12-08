@@ -147,7 +147,7 @@ const LENGTH_CAPS = {
   long: 220,
 }
 
-export function renderDecision(decision, plan, { curiosity = '' } = {}) {
+export function renderDecision(decision, plan) {
   if (!decision) return ''
   const lines = ['[本轮判断]']
   lines.push(`- 模式：${decision.mode}`)
@@ -165,10 +165,9 @@ export function renderDecision(decision, plan, { curiosity = '' } = {}) {
   if (decision.scene === 'together') lines.push('- 场景：你们现在在一起。不要用“到、迟到、见面、过来”这类异地措辞。')
   if (decision.scene === 'remote') lines.push('- 场景：你们不在一起。可以用“见面、到、路上”这类说法。')
   if (decision.ask === 'none') lines.push('- 本轮不要提问；用陈述或反应代替。')
-  // 只有「这轮允许问一个」时才给可问素材，避免每轮都塞一条
+  // 只有「这轮允许问一个」时才提醒，避免每轮都催
   if (decision.ask === 'one') {
     lines.push('- 本轮最多问一个问题，可以占一条消息；问题要指向具体信息（做什么、什么时候、和谁），不要泛泛地让对方继续。')
-    if (curiosity) lines.push(`- 可以问的：${curiosity}`)
   }
   if (decision.ask === 'ok') lines.push('- 可以正常提问，但这轮没必要时就别问。')
   if (decision.conflict) {
@@ -184,40 +183,6 @@ export function renderDecision(decision, plan, { curiosity = '' } = {}) {
 }
 
 export { MODES, LENGTHS, DEMANDS, WILLINGNESS, LENGTH_CAPS }
-
-/**
- * 用户这句是不是"给了新信息"，而不是单纯附和。
- * 不列词表：纯附和本来就短；长度 + 由判断器给出的 closing 一起决定。
- */
-export function hasNewInfo(text) {
-  return String(text ?? '').trim().length >= 6
-}
-
-/** 有新信息、又不是收尾时，最多隔一轮放行一次提问 */
-export function upgradeAsk(decision, userText, { allow = true } = {}) {
-  if (!decision || decision.closing) return decision
-  if (!allow) return decision
-  if (decision.ask !== 'none') return decision
-  if (!hasNewInfo(userText)) return decision
-  const next = { ...decision, ask: 'one' }
-  if (next.length === 'tiny') {
-    next.length = 'short'
-    next.lines = Math.max(2, next.lines ?? 1)
-  }
-  return next
-}
-
-/**
- * 可好奇的点：从他的设定里挑一条还没展开的事。
- * 只给素材，不说「你必须问」。
- */
-export function buildCuriosityHint({ userFacts = [], recentText = '', limit = 1 } = {}) {
-  const list = (Array.isArray(userFacts) ? userFacts : [])
-    .map((item) => String(item?.text ?? item ?? '').trim())
-    .filter((text) => text.length >= 4)
-    .filter((text) => !recentText.includes(text.slice(0, 6)))
-  return list.slice(0, limit).join('、')
-}
 
 /** 兜底：判断器失败时，仍能在互通/连续追问场景压住提问。 */
 export function withAskGuard(text, suppress) {

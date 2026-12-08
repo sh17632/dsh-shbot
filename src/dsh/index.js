@@ -15,17 +15,15 @@ import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 
 import { resolveConfig } from '../core/config.js'
-import { canonPrompt, decideCanonClaim, isAboutUser, parseClaims, parsePlaces } from '../core/canon.js'
+import { canonPrompt, decideCanonClaim, isAboutUser, parseClaims, parsePlaces, parseFollowUps } from '../core/canon.js'
 import { emotionHint, planFor, postureOf, renderPlan } from '../core/posture.js'
 import { pickAnchors, renderAnchors } from '../core/associate.js'
 import {
   LENGTH_CAPS,
-  buildCuriosityHint,
   buildJudgePrompt,
   normalizeDecision,
   parseJudge,
   renderDecision,
-  upgradeAsk,
   withAskGuard,
 } from '../core/judge.js'
 import { applySceneChanges, detectScene, migrateScene, nextTexts, renderScene, sceneHint, sceneSnapshot, sceneTogether } from '../core/scene.js'
@@ -36,6 +34,8 @@ import { createRegistry } from '../core/modules.js'
 import { createPlaceModule } from '../modules/place/index.js'
 import { normalizePlace } from '../modules/place/model.js'
 import { createScheduleModule } from '../modules/schedule/index.js'
+import { createCuriosityModule } from '../modules/curiosity/index.js'
+import { addQuestions, normalizeBacklog, pruneQuestions } from '../modules/curiosity/model.js'
 import { DEFAULT_WINDOWS, normalizeItem, normalizeSchedule } from '../modules/schedule/model.js'
 import { renderScheduleBlock } from '../modules/schedule/render.js'
 import { SCHEDULE_SYSTEM, buildSchedulePrompt, parseSchedule } from '../modules/schedule/generate.js'
@@ -188,7 +188,7 @@ class Runtime {
     }
     this.store = null
     // 模块注册表：目前只有地点，后续新功能按同样契约挂进来
-    this.modules = createRegistry([createReconcileModule(), createPlaceModule(), createScheduleModule()])
+    this.modules = createRegistry([createReconcileModule(), createPlaceModule(), createScheduleModule(), createCuriosityModule()])
     this.state = null
     this.stateFile = null
     this.embedder = null
@@ -237,6 +237,8 @@ class Runtime {
     const savedSchedule = await readJson(this.scheduleFile).catch(() => null)
       ?? await readJson(path.join(this.root, characterId, 'schedule.json')).catch(() => null)
     this.schedule = savedSchedule ? normalizeSchedule(savedSchedule) : null
+    this.curiosityFile = path.join(this.root, characterId, 'curiosity.json')
+    this.curiosity = normalizeBacklog(await readJson(this.curiosityFile).catch(() => null) ?? {})
     if (overrides?.extraction?.strategy) this.config.extraction.strategy = overrides.extraction.strategy
     this.complete = this.createComplete()
     this.extractor = this.createExtractor()
@@ -939,6 +941,15 @@ class Runtime {
         mode: this.config.time?.mode === 'narrative' ? 'narrative' : 'real',
         nowMs: now,
         schedule: this.schedule,
+        backlog: this.curiosity,
+        idleTurns: (() => {
+          let count = 0
+          for (const turn of [...(this.history ?? [])].reverse()) {
+            if (/[？?]/.test(String(turn?.her ?? ''))) break
+            count += 1
+          }
+          return count
+        })(),
         userPresent,
         userActiveToday,
         userText,
@@ -951,15 +962,22 @@ class Runtime {
           place: this.config.place ?? {},
           reconcile: this.config.reconcile ?? {},
           schedule: this.config.schedule ?? {},
+          curiosity: this.config.curiosity ?? {},
         },
         complete: this.complete ? (args) => this.completeWithRetry(args) : null,
         completeWithRetry: this.complete ? (args) => this.completeWithRetry(args) : null,
         report: (id, data) => { moduleReports[id] = data },
       })
       moduleBlocks = injected.blocks
-      // 日程模块的意图：写日程文件 / 她按计划换地方 / 失约记账
+      // 模块的写入意图：日程文件 / 她按计划换地方 / 失约记账
       if (injected.writes.length > 0 || injected.events.length > 0) {
         scene = await this.applyScheduleIntents(injected, { scene, sceneFile, now })
+        for (const write of injected.writes) {
+          if (write?.type === 'curiosity' && write.backlog) {
+            this.curiosity = normalizeBacklog(write.backlog)
+            await writeJson(this.curiosityFile, this.curiosity).catch(() => {})
+          }
+        }
       }
     } catch {
       moduleBlocks = []
@@ -990,9 +1008,11 @@ class Runtime {
         })
         judgeRaw = String(raw ?? '').slice(0, 300)
         decision = normalizeDecision(parseJudge(raw))
-        // 他这句给了新信息时，隔一轮放行一次提问（上一轮刚问过就压住）
-        decision = upgradeAsk(decision, userText, { allow: (this.questionStreak ?? 0) === 0 })
-        if ((this.questionStreak ?? 0) >= 2) decision = { ...decision, ask: 'none' }
+        // 问不问由「她心里有没有欠着的问题」决定，而不是每轮重新判断
+        if (decision) {
+          const hasQuestion = moduleReports.curiosity?.hasQuestion === true
+          decision = { ...decision, ask: decision.closing ? 'none' : (hasQuestion ? 'one' : 'none') }
+        }
         if (decision) {
           // 场景以运行时状态为准：analyzer 维护的 together 是权威的，
           // 判断器只在场景没有定论时才自己猜
@@ -1038,14 +1058,7 @@ class Runtime {
     let planText = this.config.replyPlan?.enabled === false
       ? ''
       : decision
-        ? renderDecision(decision, planWithPoint, {
-            curiosity: decision.ask === 'none' ? '' : buildCuriosityHint({
-              userFacts: this.store.all()
-                .filter((record) => record.kind === 'canon' && record.who === 'user')
-                .slice(-6),
-              recentText: (this.history ?? []).slice(-3).map((turn) => String(turn.user ?? '')).join(''),
-            }),
-          })
+        ? renderDecision(decision, planWithPoint)
         : withAskGuard(renderPlan(planWithPoint), suppressAsk)
     if (planText && !decision) {
       const hint = sceneHint(guessedScene)
@@ -1408,6 +1421,7 @@ class Runtime {
         claims: parseClaims(raw).slice(0, this.config.memory?.canon?.maxPerTurn ?? 2),
         places: parsePlaces(raw).slice(0, 3),
         edits: this.config.schedule?.enabled === false ? [] : parseScheduleEdits(raw),
+        followUps: this.config.curiosity?.enabled === false ? [] : parseFollowUps(raw),
       }
     } catch (error) {
       this.logger?.warn?.(`[companion] canon extraction failed: ${error?.message ?? error}`)
@@ -1602,31 +1616,36 @@ class Runtime {
       }
       dbg('extracted')
 
-      // 日程：回复之后把「做完的事」落成记忆（每条只报一次）
+      // 日程 + 好奇：回复之后落库（做完的事、真问出口的问题）
       try {
-        if (this.schedule) {
-          const after = await this.modules.turnAfter({
-            schedule: this.schedule,
-            nowMs: now,
-            userText: turn.userText,
-            assistantText,
-            config: { schedule: this.config.schedule ?? {} },
-          })
-          for (const write of after.writes) {
-            if (write?.type === 'schedule' && write.schedule) {
-              await this.saveScheduleFor(write.schedule)
-            } else if (write?.type === 'episode' && write.text) {
-              void this.store.append({
-                kind: 'episode',
-                text: write.text,
-                topic: write.topic ?? '日程',
-                at: write.at ?? now,
-              }).then(() => this.store.flush?.()).catch(() => {})
-            }
+        const after = await this.modules.turnAfter({
+          schedule: this.schedule,
+          backlog: this.curiosity,
+          nowMs: now,
+          userText: turn.userText,
+          assistantText,
+          config: {
+            schedule: this.config.schedule ?? {},
+            curiosity: this.config.curiosity ?? {},
+          },
+        })
+        for (const write of after.writes) {
+          if (write?.type === 'schedule' && write.schedule) {
+            await this.saveScheduleFor(write.schedule)
+          } else if (write?.type === 'curiosity' && write.backlog) {
+            this.curiosity = normalizeBacklog(write.backlog)
+            await writeJson(this.curiosityFile, this.curiosity).catch(() => {})
+          } else if (write?.type === 'episode' && write.text) {
+            void this.store.append({
+              kind: 'episode',
+              text: write.text,
+              topic: write.topic ?? '日程',
+              at: write.at ?? now,
+            }).then(() => this.store.flush?.()).catch(() => {})
           }
         }
       } catch {
-        // 日程收尾失败不影响本轮
+        // 收尾失败不影响本轮
       }
 
       // 冲突判定放在回复之后：不挡回复速度，一天只问一次
@@ -1863,6 +1882,25 @@ class Runtime {
             // 修正失败不影响设定
           }
         }
+
+        // 他提到但没展开的事 → 进她的好奇清单
+        if ((result.followUps ?? []).length > 0) {
+          try {
+            const { backlog, added } = addQuestions(this.curiosity, result.followUps, now)
+            if (added.length > 0) {
+              this.curiosity = backlog
+              await writeJson(this.curiosityFile, this.curiosity).catch(() => {})
+              void writeJson(path.join(this.root, this.config.character.id, 'last-curiosity.json'), {
+                at: new Date().toISOString(),
+                added,
+                total: this.curiosity.questions.length,
+              }).catch(() => {})
+            }
+          } catch {
+            // 记不下不影响本轮
+          }
+        }
+
         await writeJson(path.join(this.root, this.config.character.id, 'last-canon.json'), {
           at: new Date().toISOString(),
           raw: result.raw,

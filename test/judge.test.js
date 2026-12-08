@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildJudgePrompt, lengthFor, normalizeDecision, parseJudge, renderDecision, withAskGuard , hasNewInfo, upgradeAsk, buildCuriosityHint } from '../src/core/judge.js'
+import { buildJudgePrompt, lengthFor, normalizeDecision, parseJudge, renderDecision, withAskGuard  } from '../src/core/judge.js'
 
 const posture = { energy: 'high', warmth: 'warm', talk: 'expansive' }
 
@@ -152,55 +152,4 @@ test('判断：scene 解析与渲染', () => {
   assert.equal(decision.scene, 'together')
   assert.match(renderDecision(decision, {}), /异地措辞/)
   assert.equal(parseJudge('{"mode":"answer","demand":"some","willingness":"normal","topic":""}').scene, 'unknown')
-})
-
-
-
-test('好奇：短附和不算新信息，陈述算', () => {
-  assert.equal(hasNewInfo('好'), false)
-  assert.equal(hasNewInfo('嗯嗯'), false)
-  assert.equal(hasNewInfo('睡吧'), false)
-  assert.equal(hasNewInfo('我可能不会经过那里'), true)
-})
-
-test('好奇：有新信息时把「不要提问」升级成「可以问一个」', () => {
-  const base = { ask: 'none', length: 'tiny', lines: 1, closing: false }
-  const next = upgradeAsk(base, '我可能不会经过那里')
-  assert.equal(next.ask, 'one')
-  assert.equal(next.length, 'short')
-  assert.equal(next.lines, 2)
-})
-
-test('好奇：收尾时仍然不许提问', () => {
-  const base = { ask: 'none', length: 'tiny', lines: 1, closing: true }
-  assert.equal(upgradeAsk(base, '我可能不会经过那里').ask, 'none')
-})
-
-test('好奇：没新信息就不升级', () => {
-  const base = { ask: 'none', length: 'tiny', lines: 1, closing: false }
-  assert.equal(upgradeAsk(base, '好').ask, 'none')
-})
-
-test('好奇：素材取他的设定，且避开最近说过的', () => {
-  const hint = buildCuriosityHint({
-    userFacts: [{ text: '他要去上海上课' }, { text: '他有一台相机' }],
-    recentText: '上次说到相机',
-  })
-  assert.match(hint, /上海/)
-  assert.doesNotMatch(hint, /相机/)
-})
-
-
-test('好奇：不再靠词表判断附和，长度说话', () => {
-  assert.equal(hasNewInfo('好'), false)
-  assert.equal(hasNewInfo('行吧那就这样'), true)
-  const upgraded = upgradeAsk({ ask: 'none', length: 'tiny', lines: 1, closing: false }, '行吧那就这样')
-  assert.equal(upgraded.ask, 'one')
-})
-
-
-test('好奇：上一轮刚问过就不升级（隔一轮）', () => {
-  const base = { ask: 'none', length: 'tiny', lines: 1, closing: false }
-  assert.equal(upgradeAsk(base, '我可能不会经过那里', { allow: false }).ask, 'none')
-  assert.equal(upgradeAsk(base, '我可能不会经过那里', { allow: true }).ask, 'one')
 })

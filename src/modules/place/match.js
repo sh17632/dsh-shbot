@@ -54,7 +54,8 @@ export function matchPlace({ text = '', scene = null, places = [] } = {}) {
     ? { place: hits.sort((a, b) => longestName(b) - longestName(a))[0], detail: '', via: 'text' }
     : null
 
-  // 场景地点比对话里点到的那条更泛（商场 vs 面馆）时，用更具体的那条
+  // 场景地点比对话里点到的那条更泛（商场 vs 面馆）时，用更具体的那条；
+  // 反过来，点到的是父级（说「在谁家」命中了「家」的别名）时不能盖掉当前所在的房间。
   const isDescendantOf = (child, ancestor) => {
     if (!child || !ancestor) return false
     const byId = new Map(list.map((place) => [place.id, place]))
@@ -67,10 +68,10 @@ export function matchPlace({ text = '', scene = null, places = [] } = {}) {
     }
     return false
   }
-  if (textHit && (!sceneHit
-    || isDescendantOf(textHit.place, sceneHit.place)
-    || longestName(textHit.place) > longestName(sceneHit.place))) return textHit
-  return sceneHit ?? textHit
+  if (sceneHit) {
+    return textHit && isDescendantOf(textHit.place, sceneHit.place) ? textHit : sceneHit
+  }
+  return textHit
 }
 
 /** 从一个地名推断它是不是「某某的家/房间」这类私属场所。 */

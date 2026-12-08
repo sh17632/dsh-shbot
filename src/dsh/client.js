@@ -511,12 +511,12 @@ window.__ModuleLoader__.load({
             setDraft({ ...draft, memory: nextMemory })
             void save({ memory: nextMemory })
           },
-          label: '允许她编自己的设定',
-          hint: '写入 [她的设定]，与事实分开；涉及你的内容不会写入',
+          label: '允许角色编自己的设定',
+          hint: '写入 [角色设定]，与事实分开；涉及用户的内容不会写入',
         }),
 
         h('div', { className: 'cmp-card-sub' }, '🔁 归纳'),
-        h('p', { className: 'cmp-hint' }, '把最近 N 天的事件交给模型归纳成一条反思，注入时显示为「她的想法」。'),
+        h('p', { className: 'cmp-hint' }, '把最近 N 天的事件交给模型归纳成一条反思，注入时显示为「角色想法」。'),
         h('div', { className: 'cmp-field' },
           h('span', null, '归纳天数'),
           h('input', { type: 'number', value: draft.memory.consolidateDays, onChange: (e) => setMemory({ consolidateDays: e.target.value === '' ? '' : Number(e.target.value) }) }),
@@ -973,7 +973,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'cmp-affection-fill', style: { width: `${Math.max(2, Math.min(100, state.affection))}%` } })),
         ),
         h('div', { className: 'cmp-card' },
-          h('div', { className: 'cmp-card-title' }, '她此刻的情绪'),
+          h('div', { className: 'cmp-card-title' }, '角色此刻的情绪'),
           h('div', { className: 'cmp-emotion-list' },
             DIMENSIONS.map(([field, label, min, max, step, format]) => {
               const value = draft[field]

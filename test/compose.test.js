@@ -23,9 +23,9 @@ test('分区标题与状态块都会渲染', () => {
     nowMs: NOW,
   })
 
-  assert.match(text, /\[她记得\]/)
+  assert.match(text, /\[角色记得\]/)
   assert.match(text, /\[最近\]/)
-  assert.match(text, /\[她现在的状态\]/)
+  assert.match(text, /\[角色状态\]/)
   assert.match(text, /心情：/)
 })
 
@@ -34,7 +34,7 @@ test('没有内容的区块不出现标题', () => {
   const { text } = compose({ state, memories: [], config, nowMs: NOW })
   const headings = text.split('\n').filter((line) => /^\[.+\]$/.test(line.trim()))
   assert.ok(!headings.includes('[约定]'))
-  assert.ok(!headings.includes('[她记得]'))
+  assert.ok(!headings.includes('[角色记得]'))
 })
 
 test('最近区块可配置为按时间正序', () => {
@@ -74,7 +74,7 @@ test('注入：关系事实单独分区', () => {
   const text = compose({ state, memories, config, nowMs: NOW }).text
   assert.match(text, /\[关系\]/)
   assert.match(text, /千问的男朋友/)
-  const factBlock = text.slice(text.indexOf('[她记得]'))
+  const factBlock = text.slice(text.indexOf('[角色记得]'))
   assert.doesNotMatch(factBlock, /千问的男朋友/)
 })
 
@@ -87,7 +87,7 @@ test('注入：predicate=relation 不靠关键词也能进关系区', () => {
   const text = compose({ state, memories, config, nowMs: NOW }).text
   assert.match(text, /\[关系\]/)
   assert.match(text, /死党/)
-  const factBlock = text.slice(text.indexOf('[她记得]'))
+  const factBlock = text.slice(text.indexOf('[角色记得]'))
   assert.doesNotMatch(factBlock, /死党/)
 })
 

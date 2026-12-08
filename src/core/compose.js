@@ -178,10 +178,10 @@ export function compose({ state, memories, config, nowMs = Date.now(), currentVa
     lines.push('')
   }
   if (canon.length > 0) {
-    lines.push(injection.canonTitle ?? '[她的设定]')
+    lines.push(injection.canonTitle ?? '[角色设定]')
     for (const item of canon) {
       // 未确认的设定加标记，让她知道这句可以改口，而不是不可推翻的人设
-      const mark = item.origin === 'confirmed' ? '' : (injection.canonProvisionalMark ?? '（她提过一次，可以改口）')
+      const mark = item.origin === 'confirmed' ? '' : (injection.canonProvisionalMark ?? '（角色提过一次，可以改口）')
       lines.push(`- ${item.topic ? `${item.topic}：` : ''}${item.text}${mark}`)
     }
     lines.push('')

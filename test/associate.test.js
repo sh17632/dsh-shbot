@@ -25,7 +25,7 @@ test('素材：最近用过的会被降权', () => {
   assert.notEqual(repeated[0].text, '她喜欢全糖奶茶')
 })
 
-test('素材：包含她的设定，且去重', () => {
+test('素材：包含角色设定，且去重', () => {
   const anchors = pickAnchors({ items, canon: [{ text: '她家做衣食住行的生意' }, { text: '她家做衣食住行的生意' }], userText: '你家做什么', limit: 3 })
   assert.equal(anchors.filter((item) => item.text.includes('衣食住行')).length, 1)
 })

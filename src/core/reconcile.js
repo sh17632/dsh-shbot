@@ -56,7 +56,7 @@ export function buildGapPrompt({ nowMs, lastTurnAtMs = null, scene = null, chatT
   const present = [snap.her, snap.him, ...snap.others].filter(Boolean)
   const current = together
     ? (snap.herActivity ? `在${snap.herPlace || '某处'}，${snap.herActivity}` : (snap.herPlace ? `在${snap.herPlace}` : '不知道'))
-    : `她${snap.herPlace ? `在${snap.herPlace}` : '不知道在哪'}${snap.herActivity ? `，${snap.herActivity}` : ''}；他${snap.himPlace ? `在${snap.himPlace}` : '不知道在哪'}`
+    : `角色${snap.herPlace ? `在${snap.herPlace}` : '不知道在哪'}${snap.herActivity ? `，${snap.herActivity}` : ''}；他${snap.himPlace ? `在${snap.himPlace}` : '不知道在哪'}`
   const nextList = snap.next
   const anchorList = (Array.isArray(anchors) ? anchors : []).map((item) => String(item ?? '').trim()).filter(Boolean).slice(0, 4)
 
@@ -65,7 +65,7 @@ export function buildGapPrompt({ nowMs, lastTurnAtMs = null, scene = null, chatT
     `[上次说话] ${lastTurnAtMs ? formatClock(lastTurnAtMs) : '没有记录'}（距现在 ${formatGap(gapMs)}）`,
     present.length ? `[在场] ${present.join('、')}` : '',
     // 分开时，场景记的是她这边的情况，他在哪本来就不知道
-    together ? `[上次状态] ${current}` : `[上次状态] ${current}（她这边；他当时在哪你不知道）`,
+    together ? `[上次状态] ${current}` : `[上次状态] ${current}（角色这边；用户当时在哪你不知道）`,
     nextList.length ? `[未完成计划] ${nextList.join('；')}` : '[未完成计划] 无',
     // 记忆里的绝对时刻（「五点半那场，片长两小时」）——没有它就只能靠常识蒙
     anchorList.length ? `[已知时间锚]\n${anchorList.map((item) => `- ${item}`).join('\n')}` : '',
@@ -347,7 +347,7 @@ export function renderGapBlock({ gapMs = null, scene = null, parsed = null, deci
   const place = placeText ? `在${placeText}` : ''
   const activity = snap.herActivity
   const together = snap.together
-  const sceneLabel = together ? '上次' : '上次（她这边）'
+  const sceneLabel = together ? '上次' : '上次（角色这边）'
   if (place || activity) lines.push(`- ${sceneLabel}：${[place, activity].filter(Boolean).join('，')}`)
   const nextList = snap.next
   if (nextList.length) lines.push(`- 原计划：${nextList.join('；')}`)

@@ -107,8 +107,8 @@ test('渲染：分开时分别写她和他在哪', () => {
       何昊燃: { place: '家', activity: '刷手机' },
     },
   })
-  assert.match(text, /- 她：在老街，等着开门/)
-  assert.match(text, /- 他：在家，刷手机（他说的）/)
+  assert.match(text, /- 千问：在老街，等着开门/)
+  assert.match(text, /- 何昊燃：在家，刷手机（何昊燃说的）/)
   assert.equal(sceneTogether({ version: 2, roles: NAMES, entities: { 千问: { place: '老街' }, 何昊燃: { place: '家' } } }), false)
 })
 
@@ -127,7 +127,7 @@ test('渲染：多人在场时列出来', () => {
 
 test('渲染：不知道他在哪时明确说不知道', () => {
   const text = renderScene({ version: 2, roles: NAMES, entities: { 千问: { place: '老街' } } })
-  assert.match(text, /- 他：不知道在哪/)
+  assert.match(text, /- 何昊燃：不知道在哪/)
 })
 
 /* ---------------- 事件 ---------------- */
@@ -187,7 +187,7 @@ test('变化：intent 记归属，只有她的事写她', () => {
   const base = migrateScene({ place: '家', present: ['千问', '何昊燃'] }, NAMES)
   const result = applySceneChanges(base, [{ type: 'intent', text: '去买药', who: 'her' }], Date.now(), { names: NAMES })
   assert.deepEqual(result.scene.next, [{ text: '去买药', who: 'her' }])
-  assert.match(renderScene(result.scene), /- 接下来：去买药（她）/)
+  assert.match(renderScene(result.scene), /- 接下来：去买药（千问）/)
 })
 
 test('变化：intent 合并时新的优先、旧的保留', () => {

@@ -152,7 +152,7 @@ test('渲染：三段各最多两条、带预算', () => {
   const block = renderScheduleBlock(schedule, { nowIndex: 2, maxChars: 80 })
   assert.match(block, /- 已做：买菜/)
   assert.match(block, /- 正在：看展/)
-  assert.match(block, /\[她今天\]/)
+  assert.match(block, /\[今天\]/)
 })
 
 test('渲染：超预算先砍「已做」', () => {

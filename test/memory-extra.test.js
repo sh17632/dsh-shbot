@@ -76,7 +76,7 @@ test('检索：pinned 标记优先进入结果', () => {
   assert.equal(result.selected[0].record.id, 'p')
 })
 
-test('注入：反思进入「她的想法」', () => {
+test('注入：反思进入「角色想法」', () => {
   const state = createInitialState(config, NOW)
   const { text } = compose({
     state,
@@ -84,6 +84,6 @@ test('注入：反思进入「她的想法」', () => {
     config,
     nowMs: NOW,
   })
-  assert.match(text, /\[她的想法\]/)
+  assert.match(text, /\[角色想法\]/)
   assert.match(text, /好好吃饭/)
 })

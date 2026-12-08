@@ -10,7 +10,7 @@ test('判断：提示词要求搜索、素材编号与 topic，不允许万能�
   assert.match(prompt, /search: true/)
   assert.match(prompt, /topic/)
   assert.match(prompt, /不要用「对了」/)
-  assert.match(prompt, /上一轮她回复/)
+  assert.match(prompt, /上一轮角色回复/)
   assert.match(prompt, /她说三月机票便宜/)
   assert.doesNotMatch(prompt, /bridge/)
 })
@@ -61,9 +61,9 @@ test('判断：注入最近对话与提问/间隔信号', () => {
     signals: { lastWasQuestion: true, gapText: '3 小时前' },
   })
   assert.match(prompt, /\[最近对话\]/)
-  assert.match(prompt, /她：睡吧，两点多了/)
-  assert.match(prompt, /你：嗯/)
-  assert.match(prompt, /上一轮她提问：是/)
+  assert.match(prompt, /角色：睡吧，两点多了/)
+  assert.match(prompt, /用户：嗯/)
+  assert.match(prompt, /上一轮角色提问：是/)
   assert.match(prompt, /距上一条：3 小时前/)
 })
 

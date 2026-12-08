@@ -32,7 +32,7 @@ export function renderScheduleBlock(schedule, {
     })
     .slice(0, maxPerSection)
 
-  const lines = ['[她今天]']
+  const lines = ['[今天]']
   if (done.length > 0) lines.push(`- 已做：${done.map((item) => short(item.what)).join('、')}`)
   if (doing.length > 0) lines.push(`- 正在：${doing.map((item) => short(item.what)).join('、')}`)
   if (upcoming.length > 0) lines.push(`- 还没：${upcoming.map((item) => short(item.what)).join('、')}`)

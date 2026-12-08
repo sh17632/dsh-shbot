@@ -522,7 +522,7 @@ class Runtime {
       '人设基调：' + (this.profile.brief || '（空）'),
       '',
       '请补全，只输出 JSON：',
-      '{"brief":"性格与说话方式，2-3 句","facts":[{"text":"一条关于她的小设定","keys":["关键词"]}]}',
+      '{"brief":"性格与说话方式，2-3 句","facts":[{"text":"一条关于角色的小设定","keys":["关键词"]}]}',
     ].join('\n')
     const raw = await this.complete({
       system: '你是人设编辑助手，只输出 JSON。',
@@ -885,7 +885,7 @@ class Runtime {
         : (await readJson(path.join(this.root, this.config.character.id, 'chat-log.json')).catch(() => null))) ?? []
       const lastTwo = turnLog.slice(-2).map((turn) => Date.parse(turn?.at ?? '')).filter((ms) => Number.isFinite(ms))
       const previousGapMs = lastTwo.length === 2 ? Math.max(0, lastTwo[1] - lastTwo[0]) : null
-      const chatTail = turnLog.slice(-(this.config.reconcile?.chatTurns ?? 6)).map((turn) => `他：${turn.user}\n她：${turn.her}`)
+      const chatTail = turnLog.slice(-(this.config.reconcile?.chatTurns ?? 6)).map((turn) => `用户：${turn.user}\n角色：${turn.her}`)
       const snap = sceneSnapshot(scene)
 
       // 首次启动把当前所在地补成一条，不然地点库没有起点
@@ -2213,7 +2213,7 @@ class Runtime {
 
     const chatTail = (this.chatLog ?? [])
       .slice(-(cfg.chatTurns ?? 6))
-      .map((turn) => `他：${turn.user}\n她：${turn.her}`)
+      .map((turn) => `用户：${turn.user}\n角色：${turn.her}`)
 
     const prompt = buildGapPrompt({
       nowMs,

@@ -52,7 +52,7 @@ test('DSH 接线：pre-step 注入状态，assistant 事件后写入记忆', asy
     const definition = contexts.find((item) => item.name === 'companion/state')
     assert.ok(definition, 'context provider registered')
     assert.equal(definition.required, true)
-    assert.match(definition.text({ agent: { id: 's1' } }), /\[她现在的状态\]/)
+    assert.match(definition.text({ agent: { id: 's1' } }), /\[角色状态\]/)
 
     handlers.get('session/event')({ id: 's1' }, {
       type: 'assistant/message',

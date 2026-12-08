@@ -122,7 +122,7 @@ export const DEFAULTS = {
     ],
     llm: {
       system: '你是记忆抽取器。只输出 JSON，不要解释。',
-      prompt: '从下面这段对话里抽取值得长期记住的信息。只输出 JSON：\n{"relations":[{"text":"她跟某某是什么关系","value":"朋友|恋人|同事|亲属","entities":["对方是谁"],"importance":0.8,"explicit":false}],"commitments":[{"text":"约定","importance":0.8}],"episodes":[{"text":"这件事","importance":0.4}]}\n规则：\n- 只抽关系、约定、事件这三类。\n- 稳定属性（喜好、习惯、拥有物、职业、住处、口味）不在这里抽，设定层负责，不要输出。\n- 事件（episodes）用「她」和「你」来写，像她自己回想；不要写「用户」「两人」「对方」。\n- 描述她与某人的关系时，value 写关系类型，entities 写对方是谁；\n- 只抽她自己和别人的关系。用户的同事、用户朋友的亲戚这类「用户和别人」的关系不属于她，不要抽。\n- 只有对话明确陈述关系变化时才 explicit:true；举例、玩笑、转述别人的话不算；\n- 关系没变就不要重复抽取。\n没有就返回空数组。\n用户：{user}\n她的回复：{context}',
+      prompt: '从下面这段对话里抽取值得长期记住的信息。只输出 JSON：\n{"relations":[{"text":"角色跟某某是什么关系","value":"朋友|恋人|同事|亲属","entities":["对方是谁"],"importance":0.8,"explicit":false}],"commitments":[{"text":"约定","importance":0.8}],"episodes":[{"text":"这件事","importance":0.4}]}\n规则：\n- 只抽关系、约定、事件这三类。\n- 稳定属性（喜好、习惯、拥有物、职业、住处、口味）不在这里抽，设定层负责，不要输出。\n- 事件（episodes）用「她」和「你」来写，像她自己回想；不要写「用户」「两人」「对方」。\n- 描述她与某人的关系时，value 写关系类型，entities 写对方是谁；\n- 只抽她自己和别人的关系。用户的同事、用户朋友的亲戚这类「用户和别人」的关系不属于她，不要抽。\n- 只有对话明确陈述关系变化时才 explicit:true；举例、玩笑、转述别人的话不算；\n- 关系没变就不要重复抽取。\n没有就返回空数组。\n用户：{user}\n她的回复：{context}',
       model: '',
     },
   },
@@ -156,7 +156,7 @@ export const DEFAULTS = {
       '   {"type":"activity","who":"her|him|名字","text":"在做什么"} 谁换了活动（只写动作，不超过 12 字，不要写旁白、语气、引语）\n' +
       '   {"type":"intent","text":"回展厅补完那半层；江边拍照","who":"both|her|him"} 接下来还没发生的计划，按先后顺序用「；」分隔；已经发生或正在做的不要再列；取消计划写空字符串\n' +
       '   计划里某一条已经发生或正在做时，用 intent 重新输出**剩下的**，不要再把它列进去。\n' +
-      '   who 用名字，或者 her（她）/ him（用户）；两人一起可以省略 who。\n' +
+      '   who 用名字，或者 her（角色）/ him（用户）；两人一起可以省略 who。\n' +
       '   只要不是两人一起动，就必须写清楚是谁——不要因为一个人移动就把所有人都搬走。\n' +
       '   到某人的家、住处、房间时，地点名要带上是谁的：「某某家」「某某的房间」，不要只写「家」「房间」。\n' +
       '   同一个地方前后要用同一个叫法，不要一会儿「家」一会儿「住处」。\n' +
@@ -164,7 +164,7 @@ export const DEFAULTS = {
       '   说了要走但还没到，用 activity 写路上/出门；只有明确说「到了」才写 move。\n' +
       '   按所在世界的设定判断路程要多久；叙事里可以一句带过，但别把「打算走」直接写成「已经到」。\n' +
       '3) together：两人现在是否在同一个空间。true / false / null（拿不准给 null）。\n' +
-      '   placeDetails：这一轮她描述或想象了「当前这处空间」里的东西时，记下来，最多 3 条。\n' +
+      '   placeDetails：这一轮角色描述或想象了「当前这处空间」里的东西时，记下来，最多 3 条。\n' +
       '   - 只收长期存在的东西：家具、摆设、房间布局、墙上或桌上放着什么\n' +
       '   - 不收当下状态和评价：茶凉了、灯亮着、椅子太软、有点吵\n' +
       '   - 一句话一条，不超过 20 字；没有就给空数组\n' +
@@ -179,7 +179,7 @@ export const DEFAULTS = {
       '[当前场景] {scene}\n' +
       '[距上一条] {gap}\n' +
       '用户：{user}\n' +
-      '她：{assistant}',
+      '角色：{assistant}',
   },
 
   scene: {
@@ -368,25 +368,25 @@ export const DEFAULTS = {
     // 380 时固定块吃掉 247，只剩 133 给记忆，检索选 8 条实际只渲染得下 1 条
     maxTokens: 640,
     sections: [
-      { id: 'facts', title: '[她记得]', kinds: ['fact'], limit: 6, order: 'score' },
+      { id: 'facts', title: '[角色记得]', kinds: ['fact'], limit: 6, order: 'score' },
       { id: 'recent', title: '[最近]', kinds: ['episode'], limit: 4, order: 'score' },
       { id: 'commitments', title: '[约定]', kinds: ['commitment'], limit: 3, order: 'due' },
-      { id: 'reflection', title: '[她的想法]', kinds: ['reflection'], limit: 2, order: 'score' },
+      { id: 'reflection', title: '[角色想法]', kinds: ['reflection'], limit: 2, order: 'score' },
     ],
     itemTemplate: '- {date} {text}{age}',
     ageTemplate: '（{age}）',
     currentTitle: '[当前]',
-    canonTitle: '[她的设定]',
+    canonTitle: '[角色设定]',
     profileTitle: '[关于你]',
     relationshipTitle: '[关系]',
-    canonProvisionalMark: '（她提过一次，可以改口）',
+    canonProvisionalMark: '（角色提过一次，可以改口）',
     relationshipPattern: '男朋友|女朋友|情侣|恋人|伴侣|对象|前任|暗恋|表白|暧昧|关系',
-    imaginationRule: '- 记忆里没有的细节可以编，但要沿用 [她的设定]；标了“提过一次”的只是她之前的说法，可以改口或补充；关于用户的事只能来自记忆，不能编。\n- [关于你] 是他自己说的，可能不准；[现在] 和 [她记得] 是事实。两者冲突时以事实为准，可以轻轻点一下，别顺着假的前提往下编。\n- 不要每轮重复提同一个约定；用户没问时间或安排时，最多带一句。\n- 同一个梗、同一句口头禅不要连续两轮重复；不要每轮都提同一个爱好或食物。',
+    imaginationRule: '- 记忆里没有的细节可以编，但要沿用 [角色设定]；标了“提过一次”的只是角色之前的说法，可以改口或补充；关于用户的事只能来自记忆，不能编。\n- [关于你] 是他自己说的，可能不准；[现在] 和 [她记得] 是事实。两者冲突时以事实为准，可以轻轻点一下，别顺着假的前提往下编。\n- 不要每轮重复提同一个约定；用户没问时间或安排时，最多带一句。\n- 同一个梗、同一句口头禅不要连续两轮重复；不要每轮都提同一个爱好或食物。',
     dayTitle: '[那天]',
-    stateTitle: '[她现在的状态]',
+    stateTitle: '[角色状态]',
     stateTemplate: '- 现在：{time}{gap}\n- 心情：{mood}\n- 好感：{affection}\n- 表达：{style}',
     messagingTitle: '[发送方式]',
-    messagingTemplate: '- 口语，不用书面语；不写括号里的动作描写；不解释设定\n- 只输出她最终要说的话；不要草稿、自我检查或英文说明\n- 口吻、自称、口头禅按人设；不要客服腔，不要提自己是 AI',
+    messagingTemplate: '- 口语，不用书面语；不写括号里的动作描写；不解释设定\n- 只输出角色最终要说的话；不要草稿、自我检查或英文说明\n- 口吻、自称、口头禅按人设；不要客服腔，不要提自己是 AI',
     emojiTemplate: '- 整轮回复最多一个 emoji（不是每条一个），直接写字符（如 😊 😤 🥺），不要用「[表情]」或文字描述代替；不要每句都带',
     lengthTemplates: {
       short: '- 本轮短一点：1–2 条消息，总字数 ≤25，可以只有「嗯」「好」',

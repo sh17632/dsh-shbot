@@ -433,8 +433,8 @@ function whoLabel(who, roles, text = '') {
   if (!value || value === 'both') return ''
   // 计划正文里已经点了名，就别再挂一遍「（大肥鱼）」
   if (text && text.includes(value)) return ''
-  if (value === 'her' || value === roles.her) return '（她）'
-  if (value === 'him' || value === roles.him) return '（他）'
+  if (value === 'her' || value === roles.her) return `（${roles.her}）`
+  if (value === 'him' || value === roles.him) return `（${roles.him}）`
   return `（${value}）`
 }
 
@@ -518,8 +518,8 @@ export function renderScene(scene, nowMs = Date.now(), places = []) {
     const herAct = activityOf(herEntity)
     const himAct = activityOf(himEntity)
     if (herAct && himAct && herAct !== himAct) {
-      lines.push(`- 她：${herAct}${timeSuffix(herEntity.since, nowMs)}`)
-      lines.push(`- 他：${himAct}${timeSuffix(himEntity.since, nowMs)}`)
+      lines.push(`- ${her}：${herAct}${timeSuffix(herEntity.since, nowMs)}`)
+      lines.push(`- ${him}：${himAct}${timeSuffix(himEntity.since, nowMs)}`)
     } else {
       const act = herAct || himAct
       if (act) lines.push('- 正在：' + act + timeSuffix(herEntity.since ?? himEntity.since, nowMs))
@@ -531,9 +531,9 @@ export function renderScene(scene, nowMs = Date.now(), places = []) {
   } else {
     const herLine = [placeOf(herEntity) ? `在${placeOf(herEntity)}` : '', activityOf(herEntity)].filter(Boolean).join('，')
     const himLine = [placeOf(himEntity) ? `在${placeOf(himEntity)}` : '', activityOf(himEntity)].filter(Boolean).join('，')
-    if (herLine) lines.push(`- 她：${herLine}${timeSuffix(herEntity.since, nowMs)}`)
-    if (himLine) lines.push(`- 他：${himLine}（他说的）`)
-    if (!himLine) lines.push('- 他：不知道在哪')
+    if (herLine) lines.push(`- ${her}：${herLine}${timeSuffix(herEntity.since, nowMs)}`)
+    if (himLine) lines.push(`- ${him}：${himLine}（${him}说的）`)
+    if (!himLine) lines.push(`- ${him}：不知道在哪`)
     if (others.length > 0) lines.push('- 其他在场：' + others.join('、'))
   }
 

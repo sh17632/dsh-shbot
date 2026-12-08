@@ -48,7 +48,7 @@ test('canon：同主题查找', () => {
   assert.equal(findSameTopic(records, '朋友'), undefined)
 })
 
-test('canon：注入到 [她的设定]', () => {
+test('canon：注入到 [角色设定]', () => {
   const state = createInitialState(config, NOW)
   const { text } = compose({
     state,
@@ -57,7 +57,7 @@ test('canon：注入到 [她的设定]', () => {
     config,
     nowMs: NOW,
   })
-  assert.match(text, /\[她的设定\]/)
+  assert.match(text, /\[角色设定\]/)
   assert.match(text, /她爷爷在苏州/)
   assert.match(text, /可以编/)
 })
@@ -103,7 +103,7 @@ test('canon：不确定的推测不该被写进来（提示词约定）', () => 
   assert.deepEqual(claims, [])
 })
 
-test('注入：用户的设定单独成块，不混进 [她的设定]', () => {
+test('注入：用户的设定单独成块，不混进 [角色设定]', () => {
   const state = createInitialState(config, NOW)
   const { text } = compose({
     state,
@@ -116,7 +116,7 @@ test('注入：用户的设定单独成块，不混进 [她的设定]', () => {
   assert.match(text, /\[关于你\]/)
   assert.match(text, /- 设备：他有一台索尼 ZVE-10/)
   const profileBlock = text.slice(text.indexOf('[关于你]'), text.indexOf('[关于你]') + 120)
-  assert.ok(!profileBlock.includes('她喝奶茶'), '用户的块里不应出现她的设定')
+  assert.ok(!profileBlock.includes('她喝奶茶'), '用户的块里不应出现角色设定')
 })
 
 test('canon：无向量时用字面重合判断重复', () => {

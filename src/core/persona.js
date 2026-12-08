@@ -139,7 +139,7 @@ export function renderPersona(profile, options = {}) {
     lines.push('[示例]')
     for (const example of voice.examples) {
       lines.push(`用户：${example.user}`)
-      lines.push(`她：${example.her}`)
+      lines.push(`角色：${example.her}`)
     }
   }
 

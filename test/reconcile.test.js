@@ -29,7 +29,7 @@ test('对齐器：提示词带上现在、上次状态和计划', () => {
     nowMs: NOW,
     lastTurnAtMs: LAST,
     scene: { place: '电影院八号厅', activity: '看电影', next: ['打车回家'] },
-    chatTail: ['他：看完电影回家吗', '她：嗯'],
+    chatTail: ['他：看完电影回家吗', '角色：嗯'],
   })
   assert.match(prompt, /12月6日 22:19/)
   assert.match(prompt, /12月6日 19:30/)

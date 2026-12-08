@@ -70,7 +70,7 @@ export function advanceSchedule(schedule, {
         ...item,
         status: 'missed',
         missedBy: item.owner === 'her' ? 'her' : 'him',
-        reason: item.owner === 'her' ? '她自己没来' : '用户没来',
+        reason: item.owner === 'her' ? '角色没来' : '用户没来',
       }
     }
 

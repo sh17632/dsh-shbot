@@ -35,7 +35,7 @@ export function buildJudgePrompt({ userText, posture, recentReplies = [], candid
     '- 这条消息来自另一个角色 → replyTo: 发件人 label；如果对方只是附和、确认或道别，不填 replyTo',
     '- 判断 scene：最近几轮在同一空间（摸/抱/在身边）→ together；明确异地/电话/发消息 → remote；拿不准 → unknown',
     '- 判断 ask（本轮能不能提问）：用户只是附和、上一轮已问过、在收尾 → none；需要澄清关键信息 → one；正常 → ok',
-    '- 例：用户让你转告“我是她男朋友” → message 写“他让我告诉你，他是你男朋友”，不要写成“我是你男朋友”',
+    '- 例：用户让你转告「我很想你」→ message 写「用户说很想你」，不要写成「我很想你」',
     '- 双方在道别、收尾，或连续两轮只是「嗯/好」→ closing: true',
     '- 判断 demand（把这件事回答清楚需要多少信息）：',
     '  一个事实、数值、选择 → some；需要原因、步骤、对比、取舍 → high；只是附和、表情 → none',
@@ -47,9 +47,9 @@ export function buildJudgePrompt({ userText, posture, recentReplies = [], candid
     '- mode 不是 share 时，topic 留空。',
     '',
     `当前姿态：energy=${posture?.energy ?? 'mid'}，warmth=${posture?.warmth ?? 'neutral'}，talk=${posture?.talk ?? 'normal'}`,
-    recentReplies.length ? `上一轮她回复：${recentReplies[recentReplies.length - 1]} 字` : '',
-    history.length ? `[最近对话]\n${history.map((item) => `${item.role === 'her' ? '她' : '你'}：${item.text}`).join('\n')}` : '',
-    signals.lastWasQuestion !== undefined ? `[信号]\n上一轮她提问：${signals.lastWasQuestion ? '是' : '否'}\n距上一条：${signals.gapText ?? '刚聊过'}` : '',
+    recentReplies.length ? `上一轮角色回复：${recentReplies[recentReplies.length - 1]} 字` : '',
+    history.length ? `[最近对话]\n${history.map((item) => `${item.role === 'her' ? '角色' : '用户'}：${item.text}`).join('\n')}` : '',
+    signals.lastWasQuestion !== undefined ? `[信号]\n上一轮角色提问：${signals.lastWasQuestion ? '是' : '否'}\n距上一条：${signals.gapText ?? '刚聊过'}` : '',
     sceneText ? `[现在]\n${sceneText}` : '',
     candidates.length ? `可选素材（用编号）：\n${candidates.map((item, index) => `${index}. ${item.text}`).join('\n')}` : '',
     inbound ? `这条消息来自「${inbound.fromLabel}」` : '',
@@ -157,7 +157,7 @@ export function renderDecision(decision, plan) {
     lines.push('- 这是收尾：可以只回一个词、一个动作，或「嗯。」；不要追问、不要换话题。')
   }
   if (decision.replyTo) {
-    lines.push(`- 这条来自「${decision.replyTo}」：用 agents_send 回她，再回复用户。`)
+    lines.push(`- 这条来自「${decision.replyTo}」：用 agents_send 回角色，再回复用户。`)
   }
   if (decision.contact) {
     lines.push(`- 用 agents_send 给「${decision.contact.to}」发：${decision.contact.message || '（一句话）'}；发完再回用户，发送成功才能说“发了”。`)

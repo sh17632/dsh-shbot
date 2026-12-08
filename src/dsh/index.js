@@ -2081,6 +2081,43 @@ class Runtime {
     return nextScene
   }
 
+  async schedulePreview({ force = false, now = null } = {}) {
+    await this.load()
+    const nowMs = Number(now) || Date.now()
+    if (force) this.schedule = null
+    let error = null
+    let schedule = null
+    try {
+      schedule = await this.ensureSchedule(nowMs)
+    } catch (err) {
+      error = String(err?.message ?? err).slice(0, 300)
+    }
+    const rendered = this.modules
+      ? await this.modules.turnBefore({
+        text: '',
+        schedule,
+        nowMs,
+        userPresent: false,
+        config: { schedule: this.config.schedule ?? {} },
+      })
+      : { blocks: [] }
+    return {
+      at: new Date(nowMs).toISOString(),
+      day: this.scheduleDayKey(nowMs),
+      schedule,
+      block: rendered.blocks?.[0]?.text ?? '',
+      path: this.scheduleFile,
+      debug: {
+        error,
+        enabled: this.config.schedule?.enabled !== false,
+        hasComplete: Boolean(this.complete),
+        hasStore: Boolean(this.store),
+        hasFile: Boolean(this.scheduleFile),
+        items: schedule?.items?.length ?? 0,
+      },
+    }
+  }
+
   async reconcilePreview({ gapMinutes = null, now = null } = {}) {
     await this.load()
     const cfg = this.config.reconcile ?? {}
@@ -2361,7 +2398,10 @@ function createRpcHandler(runtime) {
             chatLimit: Number(payload?.chatLimit) || 50,
             logLimit: Number(payload?.logLimit) || 50,
           }))
-        case 'reconcile.preview':
+        case 'schedule.preview':
+        // 日程预览：强制生成/推进一次，返回日程与注入块，方便离线排查
+        return rpcOk(await runtime.schedulePreview(payload ?? {}))
+      case 'reconcile.preview':
           // 空白时间对齐器预览：只算不改，用来在接主线之前观察稳定性
           return rpcOk(await runtime.reconcilePreview(payload ?? {}))
         case 'memory.import':

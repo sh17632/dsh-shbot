@@ -21,11 +21,12 @@ import { pickAnchors, renderAnchors } from '../core/associate.js'
 import { LENGTH_CAPS, buildJudgePrompt, normalizeDecision, parseJudge, renderDecision, withAskGuard } from '../core/judge.js'
 import { applySceneChanges, detectScene, migrateScene, nextTexts, renderScene, sceneHint, sceneSnapshot, sceneTogether } from '../core/scene.js'
 import { buildAnalyzerPrompt, describeChange, parseAnalysis, validateChanges } from '../core/analyzer.js'
-import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, pickGapStrategy, renderGapBlock, renderShortGapNote, trustUserOverScene } from '../core/reconcile.js'
+import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, renderGapBlock, trustUserOverScene } from '../core/reconcile.js'
 import { collectDiagnostics } from './diagnostics.js'
-import { createRegistry, renderBlocks } from '../core/modules.js'
+import { createRegistry } from '../core/modules.js'
 import { createPlaceModule } from '../modules/place/index.js'
 import { normalizePlace } from '../modules/place/model.js'
+import { createReconcileModule } from '../modules/reconcile/index.js'
 
 // 插件仓库根目录（src/dsh/index.js -> ../..），用于读版本号
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -166,7 +167,7 @@ class Runtime {
     }
     this.store = null
     // 模块注册表：目前只有地点，后续新功能按同样契约挂进来
-    this.modules = createRegistry([createPlaceModule()])
+    this.modules = createRegistry([createReconcileModule(), createPlaceModule()])
     this.state = null
     this.stateFile = null
     this.embedder = null
@@ -862,59 +863,51 @@ class Runtime {
     const sceneFile = path.join(this.root, this.config.character.id, 'scene.json')
     let scene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? null, this.sceneNames())
 
-    // 空白时间对齐：2~20 分钟只加一行，>= 20 分钟才调模型。
-    // 失败一律退化成「什么都不加」，绝不影响正常回复。
-    let gapBlock = ''
+    // 模块注入：时间 / 地点等
+    // 失败一律退化成「不加块」，绝不影响正常回复。
+    const moduleReports = {}
+    let moduleBlocks = []
     try {
-      const reconcileCfg = this.config.reconcile ?? {}
-      if (reconcileCfg.enabled) {
-        const turnLog = (this.chatLog?.length ? this.chatLog : (await readJson(path.join(this.root, this.config.character.id, 'chat-log.json')).catch(() => null))) ?? []
-        const lastTwo = turnLog.slice(-2).map((turn) => Date.parse(turn?.at ?? '')).filter((ms) => Number.isFinite(ms))
-        const previousGapMs = lastTwo.length === 2 ? Math.max(0, lastTwo[1] - lastTwo[0]) : null
-        const strategy = pickGapStrategy({
-          gapMs,
-          previousGapMs,
-          isSessionStart: !this.lastAssistantAt,
-        })
-        if (strategy === 'short') {
-          gapBlock = renderShortGapNote({ gapMs })
-        } else if (strategy === 'reconcile' && this.complete) {
-          const chatTail = turnLog.slice(-(reconcileCfg.chatTurns ?? 6)).map((turn) => `他：${turn.user}\n她：${turn.her}`)
-          const prompt = buildGapPrompt({
-            nowMs: now,
-            lastTurnAtMs: lastAt ?? null,
-            scene,
-            chatTail,
-            mode: this.config.time?.mode === 'narrative' ? 'narrative' : 'real',
-          })
-          const startedAt = Date.now()
-          const { raw, attempts } = await this.completeWithRetry({
-            system: RECONCILE_SYSTEM,
-            user: prompt,
-            maxTokens: reconcileCfg.maxTokens ?? 3000,
-            timeoutMs: reconcileCfg.timeoutMs ?? 20000,
-            retry: reconcileCfg.retryOnEmpty !== false,
-          })
-          const parsed = parseGapResult(raw)
-          const decision = decideReconcile({ parsed })
-          // 解析失败 / 空返回：什么都不注入。否则会渲染出半截块
-          // （只有「计划过期」没有「不确定在哪儿」），比不加还糟。
-          gapBlock = parsed ? renderGapBlock({ gapMs, scene, parsed, decision }) : ''
-          void writeJson(path.join(this.root, this.config.character.id, 'last-reconcile.json'), {
-            at: new Date(now).toISOString(),
-            gapMs,
-            gapText,
-            ms: Date.now() - startedAt,
-            attempts,
-            raw: String(raw ?? '').slice(0, 4000),
-            parsed,
-            decision,
-            block: gapBlock,
-          }).catch(() => {})
+      const turnLog = (this.chatLog?.length
+        ? this.chatLog
+        : (await readJson(path.join(this.root, this.config.character.id, 'chat-log.json')).catch(() => null))) ?? []
+      const lastTwo = turnLog.slice(-2).map((turn) => Date.parse(turn?.at ?? '')).filter((ms) => Number.isFinite(ms))
+      const previousGapMs = lastTwo.length === 2 ? Math.max(0, lastTwo[1] - lastTwo[0]) : null
+      const chatTail = turnLog.slice(-(this.config.reconcile?.chatTurns ?? 6)).map((turn) => `他：${turn.user}\n她：${turn.her}`)
+      const snap = sceneSnapshot(scene)
+
+      // 首次启动把当前所在地补成一条，不然地点库没有起点
+      let places = this.store.all().filter((record) => record.kind === 'place')
+      if (snap.herPlace && !places.some((place) => place.name === snap.herPlace)) {
+        const created = normalizePlace({
+          name: snap.herPlace,
+          origin: 'imagination',
+          refCount: 1,
+          lastSeenAt: now,
+        }, now)
+        if (created.name) {
+          await this.store.append(created)
+          if (this.store.flush) await this.store.flush()
+          places = [...places, created]
         }
       }
+
+      moduleBlocks = await this.modules.turnBefore({
+        text: userText,
+        scene: { ...snap, place: snap.herPlace, detail: '' },
+        places,
+        gapMs,
+        previousGapMs,
+        isSessionStart: !this.lastAssistantAt,
+        chatTail,
+        mode: this.config.time?.mode === 'narrative' ? 'narrative' : 'real',
+        nowMs: now,
+        config: { place: this.config.place ?? {}, reconcile: this.config.reconcile ?? {} },
+        complete: this.complete ? (args) => this.completeWithRetry(args) : null,
+        report: (id, data) => { moduleReports[id] = data },
+      })
     } catch {
-      gapBlock = ''
+      moduleBlocks = []
     }
 
     // 在不在同一空间：优先用 analyzer 上一轮的判断，其次才回落到关键词
@@ -1046,49 +1039,35 @@ class Runtime {
       nowMs: now,
     })
 
-    // 模块注入块（目前只有地点）：接在 [现在] 后面
-    let placeBlock = ''
-    try {
-      const snap = sceneSnapshot(scene)
-      let places = this.store.all().filter((record) => record.kind === 'place')
-      // 首次启动时把当前所在地补成一条，不然永远没有起点
-      if (snap.herPlace && !places.some((place) => place.name === snap.herPlace)) {
-        const created = normalizePlace({
-          name: snap.herPlace,
-          origin: 'imagination',
-          refCount: 1,
-          lastSeenAt: now,
-        }, now)
-        if (created.name) {
-          await this.store.append(created)
-          if (this.store.flush) await this.store.flush()
-          places = [...places, created]
-        }
-      }
-      const blocks = await this.modules.turnBefore({
-        text: userText,
-        scene: { ...snap, place: snap.herPlace, detail: '' },
-        places,
-        config: this.config.place ?? {},
-        nowMs: now,
-      })
-      placeBlock = renderBlocks(blocks)
-    } catch {
-      placeBlock = ''
-    }
-
-    // 对齐器给出的 [时间] 块插在 [现在] 前面：先说明隔了多久，再说现在在哪
+    // 按 position 插入：before-now 在 [现在] 前，after-now 在后，end 追加末尾
     let injectionText = composed.text
-    if (gapBlock) {
+    const collapse = (list) => list.map((block) => block.text).filter(Boolean).join('\n')
+    const before = collapse(moduleBlocks.filter((block) => block.position === 'before-now'))
+    const after = collapse(moduleBlocks.filter((block) => !block.position || block.position === 'after-now'))
+    const tail = collapse(moduleBlocks.filter((block) => block.position === 'end'))
+
+    if (before) {
       injectionText = /^\[现在\]/m.test(injectionText)
-        ? injectionText.replace(/^\[现在\]/m, `${gapBlock}\n[现在]`)
-        : `${injectionText}\n${gapBlock}`
+        ? injectionText.replace(/^\[现在\]/m, `${before}\n[现在]`)
+        : `${injectionText}\n${before}`
     }
-    if (placeBlock) {
+    if (after) {
       // [现在] 块的行都以「- 」开头，插在这段之后
       injectionText = /^\[现在\]\n(?:- .*\n)*/m.test(injectionText)
-        ? injectionText.replace(/^(\[现在\]\n(?:- .*\n)*)/m, `$1${placeBlock}\n`)
-        : `${injectionText}\n\n${placeBlock}`
+        ? injectionText.replace(/^(\[现在\]\n(?:- .*\n)*)/m, `$1${after}\n`)
+        : `${injectionText}\n\n${after}`
+    }
+    if (tail) injectionText = `${injectionText}\n\n${tail}`
+
+    // 模块诊断：只在真跑了模型时落盘，短空档那种不写
+    const reconcileReport = moduleReports.reconcile
+    if (reconcileReport && reconcileReport.strategy === 'reconcile') {
+      void writeJson(path.join(this.root, this.config.character.id, 'last-reconcile.json'), {
+        at: new Date(now).toISOString(),
+        gapMs,
+        gapText,
+        ...reconcileReport,
+      }).catch(() => {})
     }
 
     this.text = injectionText

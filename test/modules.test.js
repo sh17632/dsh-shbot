@@ -56,6 +56,32 @@ test('模块：设定决策按模块收集', async () => {
   assert.deepEqual(decisions.map((item) => item.decision), ['write'])
 })
 
+test('模块：注入块带 position，配置按 configKey 分给各模块', async () => {
+  const seen = []
+  const registry = createRegistry([
+    {
+      meta: { id: 'a', configKey: 'alpha', inject: { id: 'a', order: 10, position: 'before-now' } },
+      onTurnBefore: (ctx) => { seen.push(ctx.config); return { block: 'A' } },
+    },
+    {
+      meta: { id: 'b', configKey: 'beta', inject: { id: 'b', order: 20 } },
+      onTurnBefore: (ctx) => { seen.push(ctx.config); return { block: 'B' } },
+    },
+  ])
+  const blocks = await registry.turnBefore({ config: { alpha: { x: 1 }, beta: { y: 2 } } })
+  assert.deepEqual(seen, [{ x: 1 }, { y: 2 }])
+  assert.deepEqual(blocks.map((block) => block.position), ['before-now', 'after-now'])
+})
+
+test('模块：模块可以往 ctx.report 里报诊断', async () => {
+  const reports = {}
+  const registry = createRegistry([
+    { meta: { id: 'r', inject: { id: 'r' } }, onTurnBefore: () => ({ block: 'x', report: { ms: 12 } }) },
+  ])
+  await registry.turnBefore({ report: (id, data) => { reports[id] = data } })
+  assert.equal(reports.r.ms, 12)
+})
+
 test('模块：拼块时空行分隔，空块丢弃', () => {
   assert.equal(renderBlocks([{ text: 'A' }, { text: '' }, { text: 'B' }]), 'A\n\nB')
   assert.equal(renderBlocks([]), '')

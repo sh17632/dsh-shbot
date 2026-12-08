@@ -24,17 +24,24 @@ export function createRegistry(modules = []) {
   return {
     list: () => list.map((module) => module.meta?.id ?? 'unknown'),
 
-    /** 回复前：收集注入块，按 order 排序 */
+    /** 回复前：收集注入块，按 order 排序；每块带 position 决定插在哪 */
     async turnBefore(ctx) {
       const blocks = []
       for (const module of list) {
         if (typeof module.onTurnBefore !== 'function') continue
-        const out = await safe(module.onTurnBefore.bind(module), ctx, null)
+        // 每个模块只拿到自己那一段配置
+        const scoped = {
+          ...ctx,
+          config: ctx?.config?.[module.meta?.configKey] ?? ctx?.config ?? {},
+        }
+        const out = await safe(module.onTurnBefore.bind(module), scoped, null)
         const text = typeof out?.block === 'string' ? out.block.trim() : ''
+        if (out?.report && typeof ctx?.report === 'function') ctx.report(module.meta?.id ?? 'unknown', out.report)
         if (!text) continue
         blocks.push({
           id: module.meta?.inject?.id ?? module.meta?.id ?? 'block',
           order: Number(module.meta?.inject?.order ?? 500),
+          position: module.meta?.inject?.position ?? 'after-now',
           text,
         })
       }

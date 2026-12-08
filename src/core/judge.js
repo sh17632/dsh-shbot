@@ -147,7 +147,7 @@ const LENGTH_CAPS = {
   long: 220,
 }
 
-export function renderDecision(decision, plan) {
+export function renderDecision(decision, plan, { curiosity = '' } = {}) {
   if (!decision) return ''
   const lines = ['[本轮判断]']
   lines.push(`- 模式：${decision.mode}`)
@@ -165,7 +165,12 @@ export function renderDecision(decision, plan) {
   if (decision.scene === 'together') lines.push('- 场景：你们现在在一起。不要用“到、迟到、见面、过来”这类异地措辞。')
   if (decision.scene === 'remote') lines.push('- 场景：你们不在一起。可以用“见面、到、路上”这类说法。')
   if (decision.ask === 'none') lines.push('- 本轮不要提问；用陈述或反应代替。')
-  if (decision.ask === 'one') lines.push('- 本轮最多问一个问题。')
+  if (decision.ask === 'one') {
+    lines.push('- 本轮最多问一个问题，可以占一条消息；问具体的，不要问「然后呢」。')
+    if (curiosity) lines.push(`- 可以问的：${curiosity}`)
+  }
+  if (decision.ask === 'ok') lines.push('- 可以正常提问。')
+  if (decision.ask === 'ok' && curiosity) lines.push(`- 可以问的：${curiosity}`)
   if (decision.conflict) {
     lines.push(`- 他这句和之前的信息不一致${decision.conflictWith ? `（${decision.conflictWith}）` : ''}：先指出来，不要顺着改口。`)
   }
@@ -179,6 +184,42 @@ export function renderDecision(decision, plan) {
 }
 
 export { MODES, LENGTHS, DEMANDS, WILLINGNESS, LENGTH_CAPS }
+
+/**
+ * 用户这句是不是"给了新信息"，而不是单纯附和。
+ * 判断器容易把「我可能不会经过那里」这种判成 react/none，好奇心就被压掉了。
+ */
+export function hasNewInfo(text) {
+  const value = String(text ?? '').trim()
+  if (value.length < 6) return false
+  if (/^(嗯+|哦+|好+|行+|可以|知道了|睡吧|晚安|拜拜|算了|没事)[。！!…]*$/.test(value)) return false
+  return true
+}
+
+/** 有新信息、又不是收尾时，至少允许问一个 */
+export function upgradeAsk(decision, userText) {
+  if (!decision || decision.closing) return decision
+  if (decision.ask !== 'none') return decision
+  if (!hasNewInfo(userText)) return decision
+  const next = { ...decision, ask: 'one' }
+  if (next.length === 'tiny') {
+    next.length = 'short'
+    next.lines = Math.max(2, next.lines ?? 1)
+  }
+  return next
+}
+
+/**
+ * 可好奇的点：从他的设定里挑一条还没展开的事。
+ * 只给素材，不说「你必须问」。
+ */
+export function buildCuriosityHint({ userFacts = [], recentText = '', limit = 1 } = {}) {
+  const list = (Array.isArray(userFacts) ? userFacts : [])
+    .map((item) => String(item?.text ?? item ?? '').trim())
+    .filter((text) => text.length >= 4)
+    .filter((text) => !recentText.includes(text.slice(0, 6)))
+  return list.slice(0, limit).join('、')
+}
 
 /** 兜底：判断器失败时，仍能在互通/连续追问场景压住提问。 */
 export function withAskGuard(text, suppress) {

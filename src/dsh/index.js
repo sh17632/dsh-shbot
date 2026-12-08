@@ -18,7 +18,16 @@ import { resolveConfig } from '../core/config.js'
 import { canonPrompt, decideCanonClaim, isAboutUser, parseClaims, parsePlaces } from '../core/canon.js'
 import { emotionHint, planFor, postureOf, renderPlan } from '../core/posture.js'
 import { pickAnchors, renderAnchors } from '../core/associate.js'
-import { LENGTH_CAPS, buildJudgePrompt, normalizeDecision, parseJudge, renderDecision, withAskGuard } from '../core/judge.js'
+import {
+  LENGTH_CAPS,
+  buildCuriosityHint,
+  buildJudgePrompt,
+  normalizeDecision,
+  parseJudge,
+  renderDecision,
+  upgradeAsk,
+  withAskGuard,
+} from '../core/judge.js'
 import { applySceneChanges, detectScene, migrateScene, nextTexts, renderScene, sceneHint, sceneSnapshot, sceneTogether } from '../core/scene.js'
 import { buildAnalyzerPrompt, describeChange, parseAnalysis, validateChanges } from '../core/analyzer.js'
 import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapResult, renderGapBlock, trustUserOverScene } from '../core/reconcile.js'
@@ -981,6 +990,8 @@ class Runtime {
         })
         judgeRaw = String(raw ?? '').slice(0, 300)
         decision = normalizeDecision(parseJudge(raw))
+        // 他这句给了新信息时，别把提问一律压掉（判断器容易把陈述判成 react/none）
+        decision = upgradeAsk(decision, userText)
         if (decision) {
           // 场景以运行时状态为准：analyzer 维护的 together 是权威的，
           // 判断器只在场景没有定论时才自己猜
@@ -1026,7 +1037,14 @@ class Runtime {
     let planText = this.config.replyPlan?.enabled === false
       ? ''
       : decision
-        ? renderDecision(decision, planWithPoint)
+        ? renderDecision(decision, planWithPoint, {
+            curiosity: decision.ask === 'none' ? '' : buildCuriosityHint({
+              userFacts: this.store.all()
+                .filter((record) => record.kind === 'canon' && record.who === 'user')
+                .slice(-6),
+              recentText: (this.history ?? []).slice(-3).map((turn) => String(turn.user ?? '')).join(''),
+            }),
+          })
         : withAskGuard(renderPlan(planWithPoint), suppressAsk)
     if (planText && !decision) {
       const hint = sceneHint(guessedScene)

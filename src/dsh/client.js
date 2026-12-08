@@ -1691,15 +1691,19 @@ window.__ModuleLoader__.load({
 
     function SchedulePage({ onError }) {
       const [day, setDay] = useState('')
+      const [today, setToday] = useState('')
+      const [isToday, setIsToday] = useState(true)
       const [items, setItems] = useState([])
       const [windows, setWindows] = useState([])
       const [block, setBlock] = useState('')
       const [busy, setBusy] = useState(false)
 
-      const load = useCallback(async () => {
+      const load = useCallback(async (target) => {
         try {
-          const data = await callApi('schedule.get')
+          const data = await callApi('schedule.get', target ? { date: target } : {})
           setDay(data.day ?? '')
+          setToday((current) => current || (data.isToday ? data.day : current))
+          setIsToday(data.isToday !== false)
           setItems((data.schedule?.items ?? []).map((item) => ({
             id: item.id,
             what: item.what,
@@ -1717,6 +1721,14 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { void load() }, [load])
 
+      const go = (offset) => {
+        if (!day) return
+        const date = new Date(`${day}T12:00:00`)
+        date.setDate(date.getDate() + offset)
+        const next = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+        void load(next)
+      }
+
       const patch = (index, next) => setItems((list) => list.map((item, i) => (i === index ? { ...item, ...next } : item)))
       const remove = (index) => setItems((list) => list.filter((_, i) => i !== index))
       const add = () => setItems((list) => [...list, { id: '', what: '', window: windows[2] ?? '', kind: 'own', place: '' }])
@@ -1725,6 +1737,7 @@ window.__ModuleLoader__.load({
         try {
           setBusy(true)
           const data = await callApi('schedule.save', {
+            date: day,
             items: items
               .filter((item) => String(item.what ?? '').trim())
               .map((item) => ({
@@ -1750,7 +1763,7 @@ window.__ModuleLoader__.load({
         try {
           setBusy(true)
           await callApi('schedule.preview', { force: true })
-          await load()
+          await load(today)
         } catch (error) {
           onError?.(error.message)
         } finally {
@@ -1760,8 +1773,21 @@ window.__ModuleLoader__.load({
 
       return h('div', null,
         h('div', { className: 'cmp-card' },
-          h('div', { className: 'cmp-card-title' }, `今天的行程 · ${day}`),
-          h('div', { className: 'cmp-hint' }, '这里改的是「角色今天打算做什么」。改完点保存，下一轮就按这个走。'),
+          h('div', { className: 'cmp-card-title' }, isToday ? `今天的行程 · ${day}` : `行程 · ${day}`),
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' } },
+            h('button', { className: 'cmp-btn', onClick: () => go(-1), disabled: busy }, '‹ 前一天'),
+            h('button', { className: 'cmp-btn', onClick: () => load(today), disabled: busy || !today }, '今天'),
+            h('button', { className: 'cmp-btn', onClick: () => go(1), disabled: busy }, '后一天 ›'),
+            h('input', {
+              style: { ...inputStyle, width: 150 },
+              type: 'date',
+              value: day,
+              onChange: (event) => { if (event.target.value) void load(event.target.value) },
+            }),
+          ),
+          h('div', { className: 'cmp-hint' }, isToday
+            ? '这里改的是「角色今天打算做什么」。改完点保存，下一轮就按这个走。'
+            : '这是别的日期：可以提前安排，也可以回看过去。当天自动生成不会覆盖你已经写好的内容。'),
           items.map((item, index) => h('div', {
             key: item.id || `new-${index}`,
             style: { display: 'flex', gap: 6, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' },
@@ -1798,7 +1824,7 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', gap: 8, marginTop: 14 } },
             h('button', { className: 'cmp-btn', onClick: add, disabled: busy }, '＋ 加一条'),
             h('button', { className: 'cmp-btn', onClick: save, disabled: busy }, busy ? '保存中…' : '保存'),
-            h('button', { className: 'cmp-btn', onClick: regenerate, disabled: busy }, '重新生成'),
+            isToday ? h('button', { className: 'cmp-btn', onClick: regenerate, disabled: busy }, '重新生成') : null,
           ),
         ),
         block

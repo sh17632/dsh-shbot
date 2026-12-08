@@ -216,8 +216,10 @@ class Runtime {
     if (overrides?.bus) Object.assign(this.config.bus, overrides.bus)
     const savedTurns = await readJson(this.turnsPath).catch(() => null)
     if (Array.isArray(savedTurns)) this.history = trimTurns(savedTurns, this.config.replyPlan?.historyTurns ?? 3)
-    this.scheduleFile = path.join(this.root, characterId, 'schedule.json')
+    this.scheduleDir = path.join(this.root, characterId, 'schedules')
+    this.scheduleFile = this.schedulePathFor(this.scheduleDayKey())
     const savedSchedule = await readJson(this.scheduleFile).catch(() => null)
+      ?? await readJson(path.join(this.root, characterId, 'schedule.json')).catch(() => null)
     this.schedule = savedSchedule ? normalizeSchedule(savedSchedule) : null
     if (overrides?.extraction?.strategy) this.config.extraction.strategy = overrides.extraction.strategy
     this.complete = this.createComplete()
@@ -1579,8 +1581,7 @@ class Runtime {
           })
           for (const write of after.writes) {
             if (write?.type === 'schedule' && write.schedule) {
-              this.schedule = normalizeSchedule(write.schedule)
-              await writeJson(this.scheduleFile, this.schedule).catch(() => {})
+              await this.saveScheduleFor(write.schedule)
             } else if (write?.type === 'episode' && write.text) {
               void this.store.append({
                 kind: 'episode',
@@ -1790,8 +1791,7 @@ class Runtime {
               maxEditsPerDay: this.config.schedule?.maxEditsPerDay ?? 5,
             })
             if (applied.applied.length > 0) {
-              this.schedule = normalizeSchedule(applied.schedule)
-              await writeJson(this.scheduleFile, this.schedule).catch(() => {})
+              await this.saveScheduleFor(applied.schedule)
             }
             void writeJson(path.join(this.root, this.config.character.id, 'last-schedule-edit.json'), {
               at: new Date().toISOString(),
@@ -1978,6 +1978,26 @@ class Runtime {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
   }
 
+  /** 日程按天存：schedules/<YYYY-MM-DD>.json */
+  schedulePathFor(day) {
+    return path.join(this.scheduleDir, `${day}.json`)
+  }
+
+  async readScheduleFor(day) {
+    const saved = await readJson(this.schedulePathFor(day)).catch(() => null)
+    return saved ? normalizeSchedule(saved) : null
+  }
+
+  async saveScheduleFor(schedule) {
+    const normalized = normalizeSchedule(schedule)
+    await writeJson(this.schedulePathFor(normalized.date), normalized).catch(() => {})
+    if (normalized.date === this.scheduleDayKey()) {
+      this.schedule = normalized
+      this.scheduleFile = this.schedulePathFor(normalized.date)
+    }
+    return normalized
+  }
+
   /**
    * 当天还没有日程就生成一份（每天一次；失败也记日期，避免反复重试）。
    * 角色自己的生活轨迹：素材只来自 canon / 约定 / 已知地点。
@@ -1988,6 +2008,13 @@ class Runtime {
     const day = this.scheduleDayKey(nowMs)
     const current = this.schedule
     if (current && current.date === day && (current.generatedAt || (current.items?.length ?? 0) > 0)) return current
+    // 之前手动排过的当天日程：直接用，不要覆盖
+    const planned = await this.readScheduleFor(day)
+    if (planned) {
+      this.schedule = planned
+      this.scheduleFile = this.schedulePathFor(day)
+      return planned
+    }
     if (!this.complete) return current ?? null
 
     try {
@@ -2021,8 +2048,7 @@ class Runtime {
       })
       const items = parseSchedule(raw, { maxItems: cfg.maxItems ?? 4 })
       const schedule = normalizeSchedule({ date: day, items, generatedAt: new Date(nowMs).toISOString() })
-      this.schedule = schedule
-      await writeJson(this.scheduleFile, schedule).catch(() => {})
+      await this.saveScheduleFor(schedule)
       void writeJson(path.join(this.root, this.config.character.id, 'last-schedule.json'), {
         at: new Date(nowMs).toISOString(),
         day,
@@ -2033,8 +2059,7 @@ class Runtime {
     } catch (error) {
       // 失败也记下日期，今天不再反复生成
       const empty = normalizeSchedule({ date: day, items: [], generatedAt: new Date(nowMs).toISOString() })
-      this.schedule = empty
-      await writeJson(this.scheduleFile, empty).catch(() => {})
+      await this.saveScheduleFor(empty)
       this.logger?.warn?.(`[companion] schedule generation failed: ${error?.message ?? error}`)
       return empty
     }
@@ -2045,8 +2070,7 @@ class Runtime {
     const writes = Array.isArray(intents?.writes) ? intents.writes : []
     for (const write of writes) {
       if (write?.type !== 'schedule' || !write.schedule) continue
-      this.schedule = normalizeSchedule(write.schedule)
-      await writeJson(this.scheduleFile, this.schedule).catch(() => {})
+      await this.saveScheduleFor(write.schedule)
     }
 
     const events = Array.isArray(intents?.events) ? intents.events : []
@@ -2086,25 +2110,33 @@ class Runtime {
     return nextScene
   }
 
-  async scheduleGet() {
+  /** 读某一天的行程（默认今天）；过去的日期只读也能看 */
+  async scheduleGet({ date = null } = {}) {
     await this.load()
-    const day = this.scheduleDayKey()
-    const schedule = this.schedule?.date === day ? this.schedule : null
+    const day = String(date ?? '').trim() || this.scheduleDayKey()
+    const schedule = day === this.scheduleDayKey() && this.schedule?.date === day
+      ? this.schedule
+      : await this.readScheduleFor(day)
+    const isToday = day === this.scheduleDayKey()
     return {
       day,
+      isToday,
       schedule,
       windows: DEFAULT_WINDOWS,
-      block: schedule?.items?.length
+      block: schedule?.items?.length && isToday
         ? renderScheduleBlock(schedule, { nowMs: Date.now(), maxChars: this.config.schedule?.maxChars ?? 80 })
         : '',
     }
   }
 
-  /** 设置页保存今日行程：按 id 合并，保留原有状态 */
-  async scheduleSave({ items = [] } = {}) {
+  /** 保存某一天的行程：按 id 合并，保留原有状态 */
+  async scheduleSave({ date = null, items = [] } = {}) {
     await this.load()
-    const day = this.scheduleDayKey()
-    const existing = new Map((this.schedule?.items ?? []).map((item) => [item.id, item]))
+    const day = String(date ?? '').trim() || this.scheduleDayKey()
+    const current = day === this.scheduleDayKey() && this.schedule?.date === day
+      ? this.schedule
+      : await this.readScheduleFor(day)
+    const existing = new Map((current?.items ?? []).map((item) => [item.id, item]))
     const next = []
     for (const raw of Array.isArray(items) ? items : []) {
       const id = String(raw?.id ?? '').trim()
@@ -2112,18 +2144,19 @@ class Runtime {
       const item = normalizeItem({ ...(base ?? {}), ...raw, id: base?.id ?? (id || undefined) }, next.length)
       if (item) next.push(item)
     }
-    this.schedule = normalizeSchedule({
+    const saved = await this.saveScheduleFor(normalizeSchedule({
       date: day,
       items: next,
-      generatedAt: this.schedule?.generatedAt ?? null,
-      editsToday: this.schedule?.editsToday ?? 0,
-    })
-    await writeJson(this.scheduleFile, this.schedule)
+      generatedAt: current?.generatedAt ?? null,
+      editsToday: current?.editsToday ?? 0,
+    }))
+    const isToday = day === this.scheduleDayKey()
     return {
       day,
-      schedule: this.schedule,
-      block: this.schedule.items.length
-        ? renderScheduleBlock(this.schedule, { nowMs: Date.now(), maxChars: this.config.schedule?.maxChars ?? 80 })
+      isToday,
+      schedule: saved,
+      block: saved.items.length && isToday
+        ? renderScheduleBlock(saved, { nowMs: Date.now(), maxChars: this.config.schedule?.maxChars ?? 80 })
         : '',
     }
   }

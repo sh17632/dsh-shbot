@@ -197,6 +197,22 @@ export const DEFAULTS = {
     includeWeak: false,
   },
 
+  // 角色日程：她自己的生活轨迹（意图 + 时段，不是时刻表）
+  schedule: {
+    enabled: true,
+    // 每天最多几条安排
+    maxItems: 4,
+    // [她今天] 块的预算
+    maxChars: 80,
+    // 约定过期后的宽限期（分钟）
+    graceMinutes: 30,
+    // 一天最多接受几次日程修正（防抖）
+    maxEditsPerDay: 5,
+    // 生成日计划的调用预算
+    generateMaxTokens: 1500,
+    generateTimeoutMs: 20000,
+  },
+
   // 空白时间对齐器（归纳器 B 部分）。
   // 目前只通过 RPC / 设置页手动跑，不在主线里运行：等测试稳定再接进 agent/pre-step。
   reconcile: {

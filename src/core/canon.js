@@ -14,8 +14,12 @@ const USER_PRONOUNS = ['你', '您', '你们', '你俩']
  * 设定抽取提示词：一次同时抽「她自己的世界」和「用户本人的稳定信息」。
  * who 用来分槽：her 进 [她的设定]，user 进 [关于你]。
  */
-export function canonPrompt(userText, assistantText, { places = [] } = {}) {
+export function canonPrompt(userText, assistantText, { places = [], schedule = [] } = {}) {
   const known = (Array.isArray(places) ? places : []).map((place) => String(place?.name ?? '').trim()).filter(Boolean).slice(0, 12)
+  const today = (Array.isArray(schedule) ? schedule : [])
+    .map((item) => String(item?.what ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 6)
   return [
     '判断下面这段对话里有没有值得长期记住的设定，分两类：',
     '1) who="her"：角色自己的世界（家庭、朋友、工作、经历、物件、喜好）；',
@@ -33,7 +37,12 @@ export function canonPrompt(userText, assistantText, { places = [] } = {}) {
     '   {"name":"张记面馆","parent":"星海商场","part":"三楼"}',
     '   - 归属说不清、只是路过提到、或者 parent 不在已知列表里 → 不要输出',
     '   - 「外面」「路上」这类方位词不算地点',
-    '只输出 JSON：{"claims":[{"who":"her","topic":"家庭","text":"角色家里的情况"},{"who":"user","topic":"设备","text":"用户拥有的东西"}],"places":[{"name":"张记面馆","parent":"星海商场","part":"三楼"}]}',
+    '4) scheduleEdits：对话里明确改变了今天的安排时，最多 3 条：',
+    today.length > 0 ? `   今天的安排：${today.join('、')}` : '   今天还没有安排，只有出现「答应做某事」才算 add',
+    '   {"op":"cancel|postpone|move|add","target":"要改的那条","to":"新的时段","what":"新安排","window":["时段"],"evidence":"对话里的原话片段"}',
+    '   - 每条必须带 evidence，没有原话就不要输出',
+    '   - 只是聊到、没有真的改动 → 不要输出',
+    '只输出 JSON：{"claims":[{"who":"her","topic":"家庭","text":"角色家里的情况"},{"who":"user","topic":"设备","text":"用户拥有的东西"}],"places":[{"name":"张记面馆","parent":"星海商场","part":"三楼"}],"scheduleEdits":[]}',
     '',
     '用户：' + String(userText ?? ''),
     '角色：' + String(assistantText ?? ''),

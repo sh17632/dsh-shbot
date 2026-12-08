@@ -26,6 +26,10 @@ import { collectDiagnostics } from './diagnostics.js'
 import { createRegistry } from '../core/modules.js'
 import { createPlaceModule } from '../modules/place/index.js'
 import { normalizePlace } from '../modules/place/model.js'
+import { createScheduleModule } from '../modules/schedule/index.js'
+import { normalizeSchedule } from '../modules/schedule/model.js'
+import { SCHEDULE_SYSTEM, buildSchedulePrompt, parseSchedule } from '../modules/schedule/generate.js'
+import { applyScheduleEdits, parseScheduleEdits } from '../modules/schedule/edit.js'
 import { createReconcileModule } from '../modules/reconcile/index.js'
 
 // 插件仓库根目录（src/dsh/index.js -> ../..），用于读版本号
@@ -167,7 +171,7 @@ class Runtime {
     }
     this.store = null
     // 模块注册表：目前只有地点，后续新功能按同样契约挂进来
-    this.modules = createRegistry([createReconcileModule(), createPlaceModule()])
+    this.modules = createRegistry([createReconcileModule(), createPlaceModule(), createScheduleModule()])
     this.state = null
     this.stateFile = null
     this.embedder = null
@@ -211,6 +215,9 @@ class Runtime {
     if (overrides?.bus) Object.assign(this.config.bus, overrides.bus)
     const savedTurns = await readJson(this.turnsPath).catch(() => null)
     if (Array.isArray(savedTurns)) this.history = trimTurns(savedTurns, this.config.replyPlan?.historyTurns ?? 3)
+    this.scheduleFile = path.join(this.root, characterId, 'schedule.json')
+    const savedSchedule = await readJson(this.scheduleFile).catch(() => null)
+    this.schedule = savedSchedule ? normalizeSchedule(savedSchedule) : null
     if (overrides?.extraction?.strategy) this.config.extraction.strategy = overrides.extraction.strategy
     this.complete = this.createComplete()
     this.extractor = this.createExtractor()
@@ -894,7 +901,12 @@ class Runtime {
         }
       }
 
-      moduleBlocks = await this.modules.turnBefore({
+      // 当天没有日程就先备一份（每天一次；失败退化为空，不影响本轮）
+      await this.ensureSchedule(now).catch(() => {})
+      // 隔得久说明用户离开过，这时过期条目算「她自己做了」而不是「被她带走」
+      const userPresent = gapMs !== null && gapMs < 20 * 60_000
+
+      const injected = await this.modules.turnBefore({
         text: userText,
         scene: { ...snap, place: snap.herPlace, detail: '' },
         places,
@@ -904,10 +916,28 @@ class Runtime {
         chatTail,
         mode: this.config.time?.mode === 'narrative' ? 'narrative' : 'real',
         nowMs: now,
-        config: { place: this.config.place ?? {}, reconcile: this.config.reconcile ?? {} },
+        schedule: this.schedule,
+        userPresent,
+        userText,
+        emotion: this.state,
+        memories: this.store.all()
+          .filter((record) => record.kind === 'episode' || record.kind === 'commitment')
+          .slice(-4)
+          .map((record) => String(record.text ?? '').slice(0, 30)),
+        config: {
+          place: this.config.place ?? {},
+          reconcile: this.config.reconcile ?? {},
+          schedule: this.config.schedule ?? {},
+        },
         complete: this.complete ? (args) => this.completeWithRetry(args) : null,
+        completeWithRetry: this.complete ? (args) => this.completeWithRetry(args) : null,
         report: (id, data) => { moduleReports[id] = data },
       })
+      moduleBlocks = injected.blocks
+      // 日程模块的意图：写日程文件 / 她按计划换地方 / 失约记账
+      if (injected.writes.length > 0 || injected.events.length > 0) {
+        scene = await this.applyScheduleIntents(injected, { scene, sceneFile, now })
+      }
     } catch {
       moduleBlocks = []
     }
@@ -1319,13 +1349,16 @@ class Runtime {
   }
 
   async extractCanon(userText, assistantText) {
-    if (!this.complete) return { raw: 'no-llm', claims: [], places: [] }
-    if (this.config.memory?.canon?.enabled === false) return { raw: 'disabled', claims: [], places: [] }
+    if (!this.complete) return { raw: 'no-llm', claims: [], places: [], edits: [] }
+    if (this.config.memory?.canon?.enabled === false) return { raw: 'disabled', claims: [], places: [], edits: [] }
     try {
       const knownPlaces = this.store.all().filter((record) => record.kind === 'place')
       const raw = await this.complete({
         system: '你只输出 JSON，不解释。',
-        user: canonPrompt(userText, assistantText, { places: knownPlaces }),
+        user: canonPrompt(userText, assistantText, {
+          places: knownPlaces,
+          schedule: this.schedule?.items ?? [],
+        }),
         // 推理模型的 reasoning 也算在 maxTokens 里，800 时出现过空正文
         maxTokens: 1500,
         timeoutMs: 15000,
@@ -1334,10 +1367,11 @@ class Runtime {
         raw: String(raw ?? '').slice(0, 2000),
         claims: parseClaims(raw).slice(0, this.config.memory?.canon?.maxPerTurn ?? 2),
         places: parsePlaces(raw).slice(0, 3),
+        edits: this.config.schedule?.enabled === false ? [] : parseScheduleEdits(raw),
       }
     } catch (error) {
       this.logger?.warn?.(`[companion] canon extraction failed: ${error?.message ?? error}`)
-      return { raw: 'error: ' + String(error?.message ?? error).slice(0, 200), claims: [], places: [] }
+      return { raw: 'error: ' + String(error?.message ?? error).slice(0, 200), claims: [], places: [], edits: [] }
     }
   }
 
@@ -1528,6 +1562,34 @@ class Runtime {
       }
       dbg('extracted')
 
+      // 日程：回复之后把「做完的事」落成记忆（每条只报一次）
+      try {
+        if (this.schedule) {
+          const after = await this.modules.turnAfter({
+            schedule: this.schedule,
+            nowMs: now,
+            userText: turn.userText,
+            assistantText,
+            config: { schedule: this.config.schedule ?? {} },
+          })
+          for (const write of after.writes) {
+            if (write?.type === 'schedule' && write.schedule) {
+              this.schedule = normalizeSchedule(write.schedule)
+              await writeJson(this.scheduleFile, this.schedule).catch(() => {})
+            } else if (write?.type === 'episode' && write.text) {
+              void this.store.append({
+                kind: 'episode',
+                text: write.text,
+                topic: write.topic ?? '日程',
+                at: write.at ?? now,
+              }).then(() => this.store.flush?.()).catch(() => {})
+            }
+          }
+        }
+      } catch {
+        // 日程收尾失败不影响本轮
+      }
+
       await this.syncIdentity(extracted)
       await writeJson(path.join(this.root, this.config.character.id, 'last-extract.json'), {
         at: new Date().toISOString(),
@@ -1716,6 +1778,26 @@ class Runtime {
           // 地点结构收不下不影响设定
         }
       }
+        // 日程修正：她说「不去了」之类的，带证据才收
+        if ((result.edits ?? []).length > 0 && this.schedule) {
+          try {
+            const applied = applyScheduleEdits(this.schedule, result.edits, {
+              maxEditsPerDay: this.config.schedule?.maxEditsPerDay ?? 5,
+            })
+            if (applied.applied.length > 0) {
+              this.schedule = normalizeSchedule(applied.schedule)
+              await writeJson(this.scheduleFile, this.schedule).catch(() => {})
+            }
+            void writeJson(path.join(this.root, this.config.character.id, 'last-schedule-edit.json'), {
+              at: new Date().toISOString(),
+              edits: result.edits,
+              applied: applied.applied.length,
+              skipped: applied.skipped,
+            }).catch(() => {})
+          } catch {
+            // 修正失败不影响设定
+          }
+        }
         await writeJson(path.join(this.root, this.config.character.id, 'last-canon.json'), {
           at: new Date().toISOString(),
           raw: result.raw,
@@ -1884,6 +1966,119 @@ class Runtime {
       timeoutMs: Math.min(45000, Math.round((Number(timeoutMs) || 20000) * 1.5)),
     })
     return { raw: second, attempts: 2, firstEmpty: true }
+  }
+
+  scheduleDayKey(nowMs = Date.now()) {
+    const date = new Date(nowMs)
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  }
+
+  /**
+   * 当天还没有日程就生成一份（每天一次；失败也记日期，避免反复重试）。
+   * 角色自己的生活轨迹：素材只来自 canon / 约定 / 已知地点。
+   */
+  async ensureSchedule(nowMs = Date.now()) {
+    const cfg = this.config.schedule ?? {}
+    if (cfg.enabled === false) return this.schedule ?? null
+    const day = this.scheduleDayKey(nowMs)
+    const current = this.schedule
+    if (current && current.date === day && (current.generatedAt || (current.items?.length ?? 0) > 0)) return current
+    if (!this.complete) return current ?? null
+
+    try {
+      const records = this.store.all()
+      const canonLines = records
+        .filter((record) => record.kind === 'canon' && record.text)
+        .slice(-8)
+        .map((record) => String(record.text).slice(0, 40))
+      const commitments = records
+        .filter((record) => record.kind === 'commitment' && !record.doneAt && record.text)
+        .slice(-4)
+        .map((record) => String(record.text).slice(0, 40))
+      const knownPlaces = records
+        .filter((record) => record.kind === 'place')
+        .map((record) => record.name)
+        .filter(Boolean)
+      const prompt = buildSchedulePrompt({
+        date: day,
+        weekday: '',
+        canonLines,
+        commitments,
+        knownPlaces,
+        maxItems: cfg.maxItems ?? 4,
+      })
+      const { raw } = await this.completeWithRetry({
+        system: SCHEDULE_SYSTEM,
+        user: prompt,
+        maxTokens: cfg.generateMaxTokens ?? 1500,
+        timeoutMs: cfg.generateTimeoutMs ?? 20000,
+        retry: true,
+      })
+      const items = parseSchedule(raw, { maxItems: cfg.maxItems ?? 4 })
+      const schedule = normalizeSchedule({ date: day, items, generatedAt: new Date(nowMs).toISOString() })
+      this.schedule = schedule
+      await writeJson(this.scheduleFile, schedule).catch(() => {})
+      void writeJson(path.join(this.root, this.config.character.id, 'last-schedule.json'), {
+        at: new Date(nowMs).toISOString(),
+        day,
+        raw: String(raw ?? '').slice(0, 4000),
+        items,
+      }).catch(() => {})
+      return schedule
+    } catch (error) {
+      // 失败也记下日期，今天不再反复生成
+      const empty = normalizeSchedule({ date: day, items: [], generatedAt: new Date(nowMs).toISOString() })
+      this.schedule = empty
+      await writeJson(this.scheduleFile, empty).catch(() => {})
+      this.logger?.warn?.(`[companion] schedule generation failed: ${error?.message ?? error}`)
+      return empty
+    }
+  }
+
+  /** 把日程模块给的意图落地：日程文件 / 场景移动 / 失约的情绪与记忆 */
+  async applyScheduleIntents(intents, { scene = null, sceneFile = null, now = Date.now() } = {}) {
+    const writes = Array.isArray(intents?.writes) ? intents.writes : []
+    for (const write of writes) {
+      if (write?.type !== 'schedule' || !write.schedule) continue
+      this.schedule = normalizeSchedule(write.schedule)
+      await writeJson(this.scheduleFile, this.schedule).catch(() => {})
+    }
+
+    const events = Array.isArray(intents?.events) ? intents.events : []
+    const moves = events
+      .filter((event) => event?.type === 'move' && event.to)
+      .map((event) => ({ type: 'move', who: event.who ?? 'her', to: event.to }))
+    let nextScene = scene
+    if (moves.length > 0 && scene) {
+      const applied = applySceneChanges(scene, moves, now, { names: this.sceneNames() })
+      nextScene = applied.scene
+      if (sceneFile) await writeJson(sceneFile, nextScene).catch(() => {})
+    }
+
+    for (const event of events) {
+      if (event?.type !== 'schedule-missed') continue
+      const item = event.item ?? {}
+      const delta = event.missedBy === 'him'
+        ? { trust: -0.1, valence: -0.1 }
+        : { valence: -0.05 }
+      try {
+        this.state = emotionStep(this.state, delta, this.config, now)
+        this.state.labelId = labelFor(this.state, this.config).id
+        await writeJson(this.stateFile, this.state)
+      } catch {
+        // 情绪写失败不影响本轮
+      }
+      void this.store.append({
+        kind: 'episode',
+        text: event.missedBy === 'him'
+          ? `约定「${String(item.what ?? '').slice(0, 20)}」他没有来`
+          : `约定「${String(item.what ?? '').slice(0, 20)}」她没能赴约`,
+        topic: '失约',
+        at: now,
+      }).then(() => this.store.flush?.()).catch(() => {})
+    }
+
+    return nextScene
   }
 
   async reconcilePreview({ gapMinutes = null, now = null } = {}) {

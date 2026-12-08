@@ -24,9 +24,14 @@ export function createRegistry(modules = []) {
   return {
     list: () => list.map((module) => module.meta?.id ?? 'unknown'),
 
-    /** 回复前：收集注入块，按 order 排序；每块带 position 决定插在哪 */
+    /**
+     * 回复前：收集注入块（按 order 排序）+ 模块想表达的写入/事件意图。
+     * 模块只给意图，真正落盘和改场景由 runtime 统一做。
+     */
     async turnBefore(ctx) {
       const blocks = []
+      const events = []
+      const writes = []
       for (const module of list) {
         if (typeof module.onTurnBefore !== 'function') continue
         // 每个模块只拿到自己那一段配置
@@ -35,8 +40,10 @@ export function createRegistry(modules = []) {
           config: ctx?.config?.[module.meta?.configKey] ?? ctx?.config ?? {},
         }
         const out = await safe(module.onTurnBefore.bind(module), scoped, null)
-        const text = typeof out?.block === 'string' ? out.block.trim() : ''
         if (out?.report && typeof ctx?.report === 'function') ctx.report(module.meta?.id ?? 'unknown', out.report)
+        if (Array.isArray(out?.events)) events.push(...out.events)
+        if (Array.isArray(out?.writes)) writes.push(...out.writes)
+        const text = typeof out?.block === 'string' ? out.block.trim() : ''
         if (!text) continue
         blocks.push({
           id: module.meta?.inject?.id ?? module.meta?.id ?? 'block',
@@ -45,7 +52,25 @@ export function createRegistry(modules = []) {
           text,
         })
       }
-      return blocks.sort((a, b) => a.order - b.order)
+      return { blocks: blocks.sort((a, b) => a.order - b.order), events, writes }
+    },
+
+    /** 回复之后：完成/落库类意图（比如日程项做完要写一条事件） */
+    async turnAfter(ctx) {
+      const events = []
+      const writes = []
+      for (const module of list) {
+        if (typeof module.onTurnAfter !== 'function') continue
+        const scoped = {
+          ...ctx,
+          config: ctx?.config?.[module.meta?.configKey] ?? ctx?.config ?? {},
+        }
+        const out = await safe(module.onTurnAfter.bind(module), scoped, null)
+        if (out?.report && typeof ctx?.report === 'function') ctx.report(module.meta?.id ?? 'unknown', out.report)
+        if (Array.isArray(out?.events)) events.push(...out.events)
+        if (Array.isArray(out?.writes)) writes.push(...out.writes)
+      }
+      return { events, writes }
     },
 
     /** 场景变了：收集写入意图 */

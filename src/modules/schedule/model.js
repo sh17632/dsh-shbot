@@ -95,6 +95,8 @@ export function normalizeItem(raw, index = 0) {
     missedBy: ['her', 'him'].includes(raw?.missedBy) ? raw.missedBy : null,
     reason: String(raw?.reason ?? '').slice(0, 60),
     logged: Boolean(raw?.logged),
+    // 这一条今天已经问过「要不要放下」了，避免每轮都调模型
+    conflictAsked: Boolean(raw?.conflictAsked),
   }
 }
 

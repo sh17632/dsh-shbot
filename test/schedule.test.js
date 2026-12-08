@@ -272,9 +272,9 @@ test('冲突：四种决定落到条目上', () => {
   assert.equal(applyConflict(item, { action: 'keep' }).status, 'doing')
 })
 
-test('模块：用户在场且手上有事时调一次模型', async () => {
+test('模块：推进阶段不再调模型（冲突判定挪到回复后）', async () => {
   const mod = createScheduleModule()
-  const schedule = normalizeSchedule({ items: [{ what: '看展', place: '展厅', window: ['下午'], kind: 'own', weight: 0.5 }] })
+  const schedule = normalizeSchedule({ items: [{ what: '看展', place: '展厅', window: ['下午'], kind: 'own' }] })
   let called = 0
   const out = await mod.onTurnBefore({
     schedule,
@@ -282,26 +282,10 @@ test('模块：用户在场且手上有事时调一次模型', async () => {
     userPresent: true,
     userText: '在吗',
     config: {},
-    completeWithRetry: async () => { called += 1; return { raw: '{"action":"invite","reason":"一起去"}' } },
+    completeWithRetry: async () => { called += 1; return { raw: '{}' } },
   })
-  assert.equal(called, 1)
-  assert.equal(out.report.conflict.action, 'invite')
-  assert.equal(out.writes[0].schedule.items[0].with.includes('him'), true)
-})
-
-test('模块：模型出错时回退权重', async () => {
-  const mod = createScheduleModule()
-  const schedule = normalizeSchedule({ items: [{ what: '看展', window: ['下午'], kind: 'commitment' }] })
-  const out = await mod.onTurnBefore({
-    schedule,
-    nowMs: new Date(2026, 11, 8, 15).getTime(),
-    userPresent: true,
-    userText: '在吗',
-    config: {},
-    completeWithRetry: async () => { throw new Error('boom') },
-  })
-  assert.equal(out.report.conflict.action, 'keep')
-  assert.equal(out.report.conflict.fallback, true)
+  assert.equal(called, 0)
+  assert.match(out.block, /正在：看展/)
 })
 
 test('模块：用户不在场时不调冲突判定', async () => {

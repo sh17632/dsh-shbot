@@ -31,6 +31,13 @@ import { DEFAULT_WINDOWS, normalizeItem, normalizeSchedule } from '../modules/sc
 import { renderScheduleBlock } from '../modules/schedule/render.js'
 import { SCHEDULE_SYSTEM, buildSchedulePrompt, parseSchedule } from '../modules/schedule/generate.js'
 import { applyScheduleEdits, parseScheduleEdits } from '../modules/schedule/edit.js'
+import {
+  CONFLICT_SYSTEM,
+  applyConflict,
+  buildConflictPrompt,
+  fallbackConflict,
+  parseConflict,
+} from '../modules/schedule/conflict.js'
 import { createReconcileModule } from '../modules/reconcile/index.js'
 
 // 插件仓库根目录（src/dsh/index.js -> ../..），用于读版本号
@@ -1603,6 +1610,13 @@ class Runtime {
         // 日程收尾失败不影响本轮
       }
 
+      // 冲突判定放在回复之后：不挡回复速度，一天只问一次
+      try {
+        await this.resolveScheduleConflict({ userText: turn.userText, now })
+      } catch {
+        // 冲突判定失败不影响本轮
+      }
+
       await this.syncIdentity(extracted)
       await writeJson(path.join(this.root, this.config.character.id, 'last-extract.json'), {
         at: new Date().toISOString(),
@@ -2151,6 +2165,59 @@ class Runtime {
     if (text === '后天') return shift(2)
     if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text
     return shift(0)
+  }
+
+  /**
+   * 交互冲突判定：放在回复之后跑，不挡回复速度。
+   * 同一条日程一天只问一次（conflictAsked），避免每轮都调模型。
+   */
+  async resolveScheduleConflict({ userText = '', now = Date.now() } = {}) {
+    if (!this.schedule || this.config.schedule?.conflict === false) return null
+    const doing = (this.schedule.items ?? []).filter((item) => item.status === 'doing' && !item.conflictAsked)
+    if (doing.length === 0) return null
+    const item = doing.find((entry) => entry.kind !== 'routine') ?? doing[0]
+
+    let decision = null
+    if (this.complete) {
+      try {
+        const prompt = buildConflictPrompt({
+          item,
+          userText,
+          emotion: this.state ?? {},
+          memories: this.store.all()
+            .filter((record) => record.kind === 'episode' || record.kind === 'commitment')
+            .slice(-4)
+            .map((record) => String(record.text ?? '').slice(0, 30)),
+        })
+        const { raw } = await this.completeWithRetry({
+          system: CONFLICT_SYSTEM,
+          user: prompt,
+          maxTokens: 600,
+          timeoutMs: 10000,
+          retry: false,
+        })
+        decision = parseConflict(raw)
+      } catch {
+        decision = null
+      }
+    }
+    if (!decision) decision = fallbackConflict(item)
+
+    const updated = applyConflict(item, decision)
+    this.schedule = normalizeSchedule({
+      ...this.schedule,
+      items: this.schedule.items.map((entry) => (entry.id === item.id
+        ? { ...updated, conflictAsked: true }
+        : entry)),
+      updatedAt: now,
+    })
+    await writeJson(this.schedulePathFor(this.schedule.date), this.schedule).catch(() => {})
+    void writeJson(path.join(this.root, this.config.character.id, 'last-conflict.json'), {
+      at: new Date(now).toISOString(),
+      item: item.what,
+      decision,
+    }).catch(() => {})
+    return decision
   }
 
   async scheduleGet({ date = null } = {}) {

@@ -862,6 +862,8 @@ class Runtime {
     let decision = null
     const sceneFile = path.join(this.root, this.config.character.id, 'scene.json')
     let scene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? null, this.sceneNames())
+    // 地点库：渲染时补归属（卧室 → 何昊燃家（卧室））
+    const knownPlaces = this.store.all().filter((record) => record.kind === 'place')
 
     // 模块注入：时间 / 地点等
     // 失败一律退化成「不加块」，绝不影响正常回复。
@@ -925,7 +927,7 @@ class Runtime {
           signals,
           peers: await this.busPeers(),
           inbound: parseInbound(userText),
-          sceneText: renderScene(scene, now),
+          sceneText: renderScene(scene, now, knownPlaces),
         })
         const raw = await this.complete({
           system: '你是回复判断器，只输出 JSON。',
@@ -989,7 +991,7 @@ class Runtime {
     if (planText) {
       const repeat = repeatedPhrases(this.history, { turns: 3 })
       if (repeat.length > 0) planText += '\n- 最近说过：' + repeat.map((phrase) => '「' + phrase + '」').join('、') + '；不要原句重复。'
-      const sceneText = renderScene(scene, now)
+      const sceneText = renderScene(scene, now, knownPlaces)
       if (sceneText) planText += '\n[现在]\n' + sceneText
     }
     if (planText && inbound) {

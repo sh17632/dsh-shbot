@@ -83,6 +83,21 @@ test('渲染：在一起时只写一个地点', () => {
   assert.match(text, /- 接下来：去买奶茶/)
 })
 
+test('渲染：地点带上归属（卧室 → 何昊燃家（卧室））', () => {
+  const scene = {
+    version: 2,
+    roles: NAMES,
+    entities: { 千问: { place: '卧室' }, 何昊燃: { place: '卧室' } },
+  }
+  const places = [
+    { id: 'place_home', name: '何昊燃家', parent: null },
+    { id: 'place_bed', name: '卧室', parent: 'place_home' },
+  ]
+  assert.match(renderScene(scene, Date.now(), places), /- 地点：何昊燃家（卧室）/)
+  // 不传地点库时退回裸名字
+  assert.match(renderScene(scene), /- 地点：卧室/)
+})
+
 test('渲染：分开时分别写她和他在哪', () => {
   const text = renderScene({
     version: 2,

@@ -15,7 +15,7 @@
  *   3. 只有 confidence === 'high' 才会产出 advance
  */
 
-import { sceneSnapshot } from './scene.js'
+import { placeDisplayName, sceneSnapshot } from './scene.js'
 
 const MAX_TEXT = 20
 const MAX_ITEMS = 3
@@ -340,10 +340,11 @@ function describePossible(possible) {
  * 渲染注入里的 [时间] 块。advance 为 null 时只描述间隔与可能性，不写死地点。
  * @param {{ gapMs: number|null, scene: object|null, parsed: object, decision: object }} input
  */
-export function renderGapBlock({ gapMs = null, scene = null, parsed = null, decision = null } = {}) {
+export function renderGapBlock({ gapMs = null, scene = null, parsed = null, decision = null, places = [] } = {}) {
   const lines = [`- 距上一条：${formatGap(gapMs)}`]
   const snap = sceneSnapshot(scene)
-  const place = snap.herPlace ? `在${snap.herPlace}` : ''
+  const placeText = placeDisplayName(snap.herPlace, places)
+  const place = placeText ? `在${placeText}` : ''
   const activity = snap.herActivity
   const together = snap.together
   const sceneLabel = together ? '上次' : '上次（她这边）'

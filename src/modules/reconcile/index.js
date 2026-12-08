@@ -42,6 +42,7 @@ export function createReconcileModule() {
       isSessionStart = false,
       scene = null,
       chatTail = [],
+      places = [],
       config = {},
       complete = null,
       mode = 'real',
@@ -89,7 +90,7 @@ export function createReconcileModule() {
       const parsed = error ? null : parseGapResult(raw)
       const decision = decideReconcile({ parsed })
       // 解析失败 / 空返回：什么都不注入（半截块比不加更糟）
-      const block = parsed ? renderGapBlock({ gapMs, scene, parsed, decision }) : ''
+      const block = parsed ? renderGapBlock({ gapMs, scene, parsed, decision, places }) : ''
 
       return {
         block,

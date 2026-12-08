@@ -463,15 +463,43 @@ export function sceneSnapshot(scene) {
   }
 }
 
+/** 把地点名补上归属：卧室 → 何昊燃家（卧室）。找不到就原样返回。 */
+export function placeDisplayName(name, places = []) {
+  const value = String(name ?? '').trim()
+  const list = Array.isArray(places) ? places : []
+  if (!value || list.length === 0) return value
+  const byName = new Map(list.map((place) => [place.name, place]))
+  const byId = new Map(list.map((place) => [place.id, place]))
+  let cursor = byName.get(value)
+  if (!cursor) return value
+  const chain = []
+  const seen = new Set()
+  while (cursor && !seen.has(cursor.id)) {
+    seen.add(cursor.id)
+    chain.unshift(cursor.name)
+    cursor = cursor.parent ? byId.get(cursor.parent) : null
+  }
+  // 子名已经含父名时折叠（星海商场四楼 不再写成 星海商场（星海商场四楼））
+  const nested = chain.reduce((acc, item) => {
+    const last = acc[acc.length - 1]
+    if (last && item.startsWith(last)) acc[acc.length - 1] = item
+    else acc.push(item)
+    return acc
+  }, [])
+  if (nested.length <= 1) return nested[0] ?? value
+  return `${nested[0]}（${nested.slice(1).join('，')}）`
+}
+
 /** 渲染 [现在] 区块；没有内容时返回空字符串。 */
-export function renderScene(scene, nowMs = Date.now()) {
+export function renderScene(scene, nowMs = Date.now(), places = []) {
   const current = migrateScene(scene)
   const { her, him } = roleNames(current)
   const herEntity = entityOf(current, her) ?? { place: null, activity: null, since: null }
   const himEntity = entityOf(current, him) ?? { place: null, activity: null, since: null }
   const nextList = normalizeNext(current.next)
 
-  const placeOf = (entity) => String(entity?.place ?? '').trim()
+  // 显示时补上归属：卧室 → 何昊燃家（卧室）
+  const placeOf = (entity) => placeDisplayName(entity?.place, places)
   const activityOf = (entity) => String(entity?.activity ?? '').trim()
 
   const together = sceneTogether(current)

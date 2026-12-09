@@ -770,14 +770,16 @@ class Runtime {
       const timer = setTimeout(() => controller.abort(), timeoutMs ?? 8000)
       let text = ''
       try {
-        for await (const chunk of llm.stream({
-          provider: cfg.provider,
-          model: cfg.model,
+        const request = {
           system,
           messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
           maxTokens,
           signal: controller.signal,
-        })) {
+        }
+        // 默认跟随当前会话的模型；只在配置里显式写了才分流
+        if (cfg?.provider) request.provider = cfg.provider
+        if (cfg?.model) request.model = cfg.model
+        for await (const chunk of llm.stream(request)) {
           if (chunk?.type === 'text-delta') text += chunk.text ?? ''
         }
       } finally {

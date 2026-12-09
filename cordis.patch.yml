@@ -13,8 +13,8 @@
           strategy: hybrid
         appraisal:
           enabled: true
-          provider: deepseek-account
-          model: deepseek-flash
+          provider: ''
+          model: ''
           system: '你是情绪评价器。只输出 JSON，不要解释。'
           prompt: |-
             你在评价一段对话对「她」的情绪影响。

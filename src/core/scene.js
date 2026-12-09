@@ -439,7 +439,7 @@ function whoLabel(who, roles, text = '') {
 }
 
 /** 给外部模块（对齐器、体检脚本）用的扁平快照。 */
-export function sceneSnapshot(scene) {
+export function sceneSnapshot(scene, places = []) {
   const current = migrateScene(scene)
   const { her, him } = roleNames(current)
   const herEntity = entityOf(current, her) ?? {}
@@ -448,12 +448,18 @@ export function sceneSnapshot(scene) {
     .filter(([name]) => name !== her && name !== him)
     .filter(([, value]) => String(value?.place ?? '').trim())
     .map(([name]) => name)
+  const herRef = String(herEntity.place ?? '').trim()
+  const himRef = String(himEntity.place ?? '').trim()
   return {
     her,
     him,
-    herPlace: String(herEntity.place ?? '').trim(),
+    // 引用（可能是 id，也可能是旧数据里的名字）
+    herPlaceId: herRef,
+    himPlaceId: himRef,
+    // 给提示词看的显示名
+    herPlace: placeDisplayName(herRef, places),
     herActivity: String(herEntity.activity ?? '').trim(),
-    himPlace: String(himEntity.place ?? '').trim(),
+    himPlace: placeDisplayName(himRef, places),
     himActivity: String(himEntity.activity ?? '').trim(),
     together: sceneTogether(current),
     others,
@@ -463,14 +469,14 @@ export function sceneSnapshot(scene) {
   }
 }
 
-/** 把地点名补上归属：卧室 → 何昊燃家（卧室）。找不到就原样返回。 */
+/** 把地点名补上归属：卧室 → 何昊燃家（卧室）。传 id 也能认。找不到就原样返回。 */
 export function placeDisplayName(name, places = []) {
   const value = String(name ?? '').trim()
   const list = Array.isArray(places) ? places : []
   if (!value || list.length === 0) return value
   const byName = new Map(list.map((place) => [place.name, place]))
   const byId = new Map(list.map((place) => [place.id, place]))
-  let cursor = byName.get(value)
+  let cursor = byId.get(value) ?? byName.get(value)
   if (!cursor) return value
   const chain = []
   const seen = new Set()

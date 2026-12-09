@@ -8,6 +8,8 @@ import {
   normalizePlace,
   placeChain,
   placeId,
+  resolvePlaceRef,
+  resolveSceneRefs,
 } from '../src/modules/place/model.js'
 import { matchPlace } from '../src/modules/place/match.js'
 import { renderPlaceBlock } from '../src/modules/place/render.js'
@@ -307,3 +309,77 @@ test('模块：设定句子不会污染地点细节', () => {
   assert.equal(place.facts.length, 0)
 })
 
+
+
+test('解析：名字唯一时换成 id', () => {
+  const home = normalizePlace({ name: '千问家' })
+  const out = resolvePlaceRef('千问家', { places: [home] })
+  assert.equal(out.id, home.id)
+})
+
+test('解析：已经是 id 就原样返回', () => {
+  const home = normalizePlace({ name: '千问家' })
+  const out = resolvePlaceRef(home.id, { places: [home] })
+  assert.equal(out.id, home.id)
+})
+
+test('解析：同名两条时，用上下文（哪个家）消歧', () => {
+  const herHome = normalizePlace({ name: '千问家' })
+  const hisHome = normalizePlace({ name: '何昊燃家' })
+  const herRoom = normalizePlace({ id: 'place_千问家的卧室', name: '卧室', parent: herHome.id })
+  const hisRoom = normalizePlace({ id: 'place_卧室', name: '卧室', parent: hisHome.id })
+  const places = [herHome, hisHome, herRoom, hisRoom]
+
+  const inHer = resolvePlaceRef('卧室', { places, context: herHome.id })
+  assert.equal(inHer.id, herRoom.id)
+  const inHis = resolvePlaceRef('卧室', { places, context: hisHome.id })
+  assert.equal(inHis.id, hisRoom.id)
+})
+
+test('解析：没有上下文时不猜，返回歧义候选', () => {
+  const a = normalizePlace({ id: 'place_a', name: '卧室' })
+  const b = normalizePlace({ id: 'place_b', name: '卧室' })
+  const out = resolvePlaceRef('卧室', { places: [a, b] })
+  assert.equal(out.id, undefined)
+  assert.equal(out.ambiguous.length, 2)
+})
+
+test('解析：找不到就报 missing', () => {
+  assert.equal(resolvePlaceRef('不存在的地方', { places: [] }).missing, true)
+})
+
+test('解析：整段场景里的地名批量换成 id', () => {
+  const home = normalizePlace({ name: '千问家' })
+  const scene = { entities: { 千问: { place: '千问家' }, 何昊燃: { place: null } } }
+  const out = resolveSceneRefs(scene, [home])
+  assert.equal(out.entities.千问.place, home.id)
+  assert.equal(out.unresolved.length, 0)
+})
+
+test('模块：move 目标是 id 时按 id 命中并加引用次数', () => {
+  const mod = createPlaceModule()
+  const home = normalizePlace({ name: '千问家', refCount: 1 })
+  const out = mod.onSceneChanged({
+    changes: [{ type: 'move', to: home.id }],
+    places: [home],
+    scene: { place: home.id },
+    config: {},
+  })
+  assert.equal(out.writes[0].type, 'update')
+  assert.equal(out.writes[0].place.id, home.id)
+  assert.equal(out.writes[0].place.refCount, 2)
+})
+
+test('模块：同名房间 id 冲突时自动带上归属', () => {
+  const mod = createPlaceModule()
+  const hisHome = normalizePlace({ name: '何昊燃家' })
+  const hisRoom = normalizePlace({ id: 'place_卧室', name: '卧室', parent: hisHome.id })
+  const out = mod.onSceneChanged({
+    changes: [{ type: 'move', to: '卧室', parent: '何昊燃家' }],
+    places: [hisHome, hisRoom],
+    scene: { place: hisHome.id },
+    config: {},
+  })
+  // 已经有同名的，按名字命中，不新建
+  assert.equal(out.writes[0].type, 'update')
+})

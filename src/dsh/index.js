@@ -32,7 +32,7 @@ import { RECONCILE_SYSTEM, buildGapPrompt, decideReconcile, formatGap, parseGapR
 import { collectDiagnostics } from './diagnostics.js'
 import { createRegistry } from '../core/modules.js'
 import { createPlaceModule } from '../modules/place/index.js'
-import { normalizePlace } from '../modules/place/model.js'
+import { normalizePlace, resolvePlaceRef, resolveSceneRefs } from '../modules/place/model.js'
 import { createScheduleModule } from '../modules/schedule/index.js'
 import { DEFAULT_WINDOWS, normalizeItem, normalizeSchedule } from '../modules/schedule/model.js'
 import { renderScheduleBlock } from '../modules/schedule/render.js'
@@ -885,9 +885,12 @@ class Runtime {
     const plan = planFor(posture, { recent: this.recentPlans ?? [] })
     let decision = null
     const sceneFile = path.join(this.root, this.config.character.id, 'scene.json')
-    let scene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? null, this.sceneNames())
-    // 地点库：渲染时补归属（卧室 → 何昊燃家（卧室））
-    const knownPlaces = this.store.all().filter((record) => record.kind === 'place')
+    // 地点库：渲染时补归属，把场景里的名字解析成 id
+    let knownPlaces = this.store.all().filter((record) => record.kind === 'place')
+    let scene = this.normalizeSceneRefs(
+      migrateScene((await readJson(sceneFile).catch(() => null)) ?? null, this.sceneNames()),
+      knownPlaces,
+    )
 
     // 模块注入：时间 / 地点等
     // 失败一律退化成「不加块」，绝不影响正常回复。
@@ -900,7 +903,7 @@ class Runtime {
       const lastTwo = turnLog.slice(-2).map((turn) => Date.parse(turn?.at ?? '')).filter((ms) => Number.isFinite(ms))
       const previousGapMs = lastTwo.length === 2 ? Math.max(0, lastTwo[1] - lastTwo[0]) : null
       const chatTail = turnLog.slice(-(this.config.reconcile?.chatTurns ?? 6)).map((turn) => `用户：${turn.user}\n角色：${turn.her}`)
-      const snap = sceneSnapshot(scene)
+      const snap = sceneSnapshot(scene, knownPlaces)
 
       // 首次启动把当前所在地补成一条，不然地点库没有起点
       let places = this.store.all().filter((record) => record.kind === 'place')
@@ -1025,7 +1028,10 @@ class Runtime {
     const suppressAsk = Boolean(inbound) || (this.questionStreak ?? 0) >= 2
     if ((scene.updatedAt ?? 0) < (this.lastAssistantAt ?? 0) && this.chain) {
       await Promise.race([this.chain, new Promise((resolve) => setTimeout(resolve, 1500))])
-      scene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? scene, this.sceneNames())
+      scene = this.normalizeSceneRefs(
+        migrateScene((await readJson(sceneFile).catch(() => null)) ?? scene, this.sceneNames()),
+        knownPlaces,
+      )
     }
     let planText = this.config.replyPlan?.enabled === false
       ? ''
@@ -1562,7 +1568,11 @@ class Runtime {
       dbg('loaded')
       const now = Date.now()
       const sceneFile = path.join(this.root, this.config.character.id, 'scene.json')
-      const previousScene = migrateScene((await readJson(sceneFile).catch(() => null)) ?? null, this.sceneNames())
+      const placesNow = this.store.all().filter((record) => record.kind === 'place')
+      const previousScene = this.normalizeSceneRefs(
+        migrateScene((await readJson(sceneFile).catch(() => null)) ?? null, this.sceneNames()),
+        placesNow,
+      )
       // analyzer 负责理解这一轮发生了什么；场景由它维护，不再走抽取器
       const analysis = await this.analyzeTurn({
         userText: turn.userText,
@@ -1637,7 +1647,12 @@ class Runtime {
       // 场景只由 analyzer 的变化事件驱动；空 changes 表示场景没变，这是正确行为
       const applyScene = this.config.analyzer?.applyScene !== false
       if (applyScene && analysis?.parsed) {
-        const next = applySceneChanges(previousScene, analysis.parsed.changes, now, {
+        // 先把 move 的目标解析成 place id（用她当前所在的家消歧）
+        const resolvedChanges = this.resolveMoveTargets(analysis.parsed.changes, {
+          places: placesNow,
+          scene: previousScene,
+        })
+        const next = applySceneChanges(previousScene, resolvedChanges, now, {
           protect: [this.profile?.name],
           names: this.sceneNames(),
         })
@@ -1667,10 +1682,11 @@ class Runtime {
         // 地点模块：move 里出现的新地点，落成条目（模块只给意图，这里统一写盘）
         try {
           const places = this.store.all().filter((record) => record.kind === 'place')
+          const snapAfter = sceneSnapshot(next.scene, places)
           const writes = await this.modules.sceneChanged({
             changes: next.applied,
             places,
-            scene: { place: sceneSnapshot(next.scene).herPlace },
+            scene: { place: snapAfter.herPlaceId, detail: '' },
             config: this.config.place ?? {},
             nowMs: now,
           })
@@ -1690,7 +1706,7 @@ class Runtime {
             const places = this.store.all().filter((record) => record.kind === 'place')
             const writes = await this.modules.placeDetails({
               details,
-              scene: { place: sceneSnapshot(next.scene).herPlace },
+              scene: { place: sceneSnapshot(next.scene, places).herPlaceId },
               places,
               config: this.config.place ?? {},
               nowMs: now,
@@ -2017,6 +2033,26 @@ class Runtime {
       timeoutMs: Math.min(45000, Math.round((Number(timeoutMs) || 20000) * 1.5)),
     })
     return { raw: second, attempts: 2, firstEmpty: true }
+  }
+
+  /** 读出来的场景：地名能对上就换成 id，对不上保留原名（兼容老数据） */
+  normalizeSceneRefs(scene, places) {
+    if (!scene || !Array.isArray(places) || places.length === 0) return scene
+    const { entities } = resolveSceneRefs(scene, places)
+    return { ...scene, entities }
+  }
+
+  /** 写场景之前：move 的目标从名字解析成 id（用她当前所在地点的「家」消歧） */
+  resolveMoveTargets(changes, { places = [], scene = null } = {}) {
+    const list = Array.isArray(changes) ? changes : []
+    if (list.length === 0 || places.length === 0) return list
+    const context = sceneSnapshot(scene, places).herPlaceId
+    return list.map((change) => {
+      if (change?.type !== 'move' || !change.to) return change
+      const out = resolvePlaceRef(change.to, { places, context })
+      if (out.ambiguous) return { ...change, ambiguousPlaces: out.ambiguous.map((place) => place.name) }
+      return out.id ? { ...change, to: out.id, toName: change.to } : change
+    })
   }
 
   scheduleDayKey(nowMs = Date.now()) {

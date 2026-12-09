@@ -98,12 +98,25 @@ export function createPlaceModule() {
           continue
         }
         if (change?.type !== 'move') continue
-        const name = String(change?.to ?? '').trim()
-        if (!shouldCreatePlace(name)) continue
-        if (seen.has(name)) continue
-        seen.add(name)
+        const target = String(change?.to ?? '').trim()
+        if (!target) continue
+        if (seen.has(target)) continue
 
-        const existing = findPlace(places, name)
+        // runtime 已经把名字解析成 id 的，直接按 id 命中
+        const byId = places.find((place) => place.id === target)
+        if (byId) {
+          seen.add(target)
+          writes.push({
+            type: 'update',
+            id: byId.id,
+            place: mergePlace(byId, { lastSeenAt: nowMs, bumpCount: true }, nowMs),
+          })
+          continue
+        }
+
+        if (!shouldCreatePlace(target)) continue
+        seen.add(target)
+        const existing = findPlace(places, target)
         if (existing) {
           writes.push({
             type: 'update',
@@ -117,10 +130,23 @@ export function createPlaceModule() {
         const parentName = String(change?.parent ?? '').trim()
         const explicitParent = parentName ? findPlace(places, parentName) : null
         const parent = explicitParent?.id
-          ?? (current && name !== current.name && name.startsWith(current.name) ? current.id : null)
+          ?? (current && target !== current.name && target.startsWith(current.name) ? current.id : null)
+        // 同名地点可能分属不同的家：id 被占了就带上归属
+        let id = placeId(target)
+        if (places.some((place) => place.id === id)) {
+          const parentLabel = parent ? places.find((place) => place.id === parent)?.name : ''
+          id = placeId(parentLabel ? `${parentLabel}的${target}` : `${target}_${nowMs}`)
+        }
         writes.push({
           type: 'append',
-          place: normalizePlace({ name, parent, origin: 'imagination', lastSeenAt: nowMs, refCount: 1 }, nowMs),
+          place: normalizePlace({
+            id,
+            name: target,
+            parent,
+            origin: 'imagination',
+            lastSeenAt: nowMs,
+            refCount: 1,
+          }, nowMs),
         })
       }
       return writes.length ? { writes } : null

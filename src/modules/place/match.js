@@ -29,14 +29,19 @@ export function matchPlace({ text = '', scene = null, places = [] } = {}) {
   const list = Array.isArray(places) ? places : []
   if (list.length === 0) return null
 
-  const scenePlace = textOf(scene?.herPlace ?? scene?.place)
+  // 场景引用：优先按 id 找（同一名字可能在两处人家都有）
+  const sceneRef = textOf(scene?.herPlaceId ?? scene?.herPlace ?? scene?.place)
+  const scenePlace = sceneRef
+  const byId = sceneRef ? list.find((place) => place.id === sceneRef) : null
   const detail = textOf(scene?.herDetail ?? scene?.detail)
 
   const longestName = (place) => Math.max(0, ...placeNames(place).map((name) => name.length))
 
-  // 1) 场景里记着的地点
+  // 1) 场景里记着的地点：有 id 就用 id，老数据才按名字匹配
   let sceneHit = null
-  if (scenePlace) {
+  if (byId) {
+    sceneHit = { place: byId, detail, via: 'scene' }
+  } else if (scenePlace) {
     const exact = list.find((place) => placeNames(place).includes(scenePlace))
     if (exact) sceneHit = { place: exact, detail, via: 'scene' }
     if (!sceneHit) {

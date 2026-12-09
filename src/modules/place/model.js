@@ -137,6 +137,76 @@ export function mergePlace(existing, patch = {}, nowMs = Date.now()) {
 }
 
 /** 从记录里挑出地点。 */
+/** 沿 parent 往上找到顶层地点 */
+export function ancestorRoot(place, places = []) {
+  if (!place) return null
+  const byId = new Map((Array.isArray(places) ? places : []).map((item) => [item.id, item]))
+  let cursor = place
+  const seen = new Set()
+  while (cursor?.parent && byId.has(cursor.parent) && !seen.has(cursor.parent)) {
+    seen.add(cursor.parent)
+    cursor = byId.get(cursor.parent)
+  }
+  return cursor ?? place
+}
+
+/**
+ * 把「名字或 id」解析成地点 id。
+ *
+ *   { id, place }        唯一命中
+ *   { ambiguous: [...] } 同名多条，列候选，不猜
+ *   { missing: true }    找不到
+ */
+export function resolvePlaceRef(ref, { places = [], context = null } = {}) {
+  const value = String(ref ?? '').trim()
+  const list = Array.isArray(places) ? places : []
+  if (!value) return { missing: true }
+  if (list.length === 0) return { missing: true, name: value }
+
+  const byId = list.find((place) => place.id === value)
+  if (byId) return { id: byId.id, place: byId }
+
+  const byName = list.filter((place) => placeNames(place).includes(value))
+  if (byName.length === 0) return { missing: true, name: value }
+  if (byName.length === 1) return { id: byName[0].id, place: byName[0] }
+
+  // 同名多条：用上下文（当前所在地点）所在的「家」缩小范围
+  const ctx = context ? list.find((place) => place.id === context || place.name === context) : null
+  if (ctx) {
+    const root = ancestorRoot(ctx, list)
+    const scoped = byName.filter((place) => ancestorRoot(place, list)?.id === root?.id)
+    if (scoped.length === 1) return { id: scoped[0].id, place: scoped[0] }
+    if (scoped.length > 1) return { ambiguous: scoped }
+  }
+  return { ambiguous: byName }
+}
+
+/** 把场景里的地点引用批量解析成 id（认不出的保留原名） */
+export function resolveSceneRefs(scene, places = []) {
+  const entities = scene?.entities && typeof scene.entities === 'object' ? scene.entities : {}
+  const resolved = {}
+  const unresolved = []
+  for (const [name, value] of Object.entries(entities)) {
+    const ref = String(value?.place ?? '').trim()
+    if (!ref) {
+      resolved[name] = value
+      continue
+    }
+    const out = resolvePlaceRef(ref, { places })
+    if (out.id) {
+      resolved[name] = { ...value, place: out.id }
+    } else {
+      resolved[name] = value
+      unresolved.push({
+        who: name,
+        ref,
+        ambiguous: out.ambiguous?.map((place) => place.name) ?? null,
+      })
+    }
+  }
+  return { entities: resolved, unresolved }
+}
+
 export function collectPlaces(records) {
   return (Array.isArray(records) ? records : []).filter(isPlaceRecord)
 }

@@ -52,7 +52,6 @@
   "search": false,
   "closing": false,
   "conflict": false,
-  "ask": "ok | one | none",
   "contact": null,
   "replyTo": "",
   "reason": "≤10 字"
@@ -61,7 +60,7 @@
 
 - `demand × willingness` 决定长度；
 - `conflict` 检测前后矛盾，避免顺着用户改口；
-- `ask` 控制能不能追问，连续追问会被运行时压住；
+- `closing` 只负责"道别时不追问"，其余提问自由交给模型；
 - `contact` / `replyTo` 用于跨会话互通。
 
 ### 跨会话互通
@@ -73,19 +72,37 @@
 
 ## 安装
 
+从 GitHub 安装（推荐，指定 tag 便于回滚）：
+
 ```bash
-# 在 DSH profile 里链接本仓库
-dsh plugin link "D:\path\to\dsh-shbot"
+dsh plugin --profile web add "github:sh17632/dsh-shbot#v0.0.7-alpha"
 ```
 
-或在 `profiles/web/package.json` 中加入：
+如果 `add` 之后插件没有自动启用，在 `profiles/web/package.json` 里确认：
 
 ```json
-"dependencies": { "dsh-shbot": "link:D:/path/to/dsh-shbot" },
+"dependencies": { "dsh-shbot": "github:sh17632/dsh-shbot#v0.0.7-alpha" },
 "dsh": { "profile": { "bundles": ["dsh-shbot"] } }
 ```
 
 然后重启 DSH。
+
+本地开发时也可以用链接：
+
+```bash
+dsh plugin --profile web add "link:D:/path/to/dsh-shbot"
+```
+
+## 更新
+
+换 tag 重新装一次即可，数据（`~/.dsh/storages/companion`）不受影响：
+
+```bash
+dsh plugin --profile web add "github:sh17632/dsh-shbot#v0.0.7-alpha"
+# 重启 DSH
+```
+
+版本记录见下方「版本」，也可以用 `gh release list -R sh17632/dsh-shbot` 查看。
 
 ## 配置
 
@@ -130,6 +147,9 @@ adult:          # 成人向开关（仅提示词）
 | `v0.0.2-stable` | 判断器 conflict/closing、弹性情绪、成人向、人设同步修复 |
 | `v0.0.3-stable` | 跨会话互通、ask 守卫 |
 | `v0.0.4-stable` | 更名 dsh-shbot，文档与介绍更新 |
+| `v0.0.5-stable` | hybrid 闭包与静默失败修复 |
+| `v0.0.6-stable` | AGPL-3.0 |
+| `v0.0.7-alpha` | 地点系统（父子/别名/id）、日程系统、对齐器、去性别化提示词、压缩补进预设 |
 
 ## 已知问题
 

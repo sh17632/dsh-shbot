@@ -909,8 +909,6 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = useState(() => build(data.state))
       const [status, setStatus] = useState('idle')
       const skipRef = useRef(true)
-      const [multiPreview, setMultiPreview] = useState('')
-      const [multiLog, setMultiLog] = useState([])
       const [elastic, setElastic] = useState(null)
       const elasticSkip = useRef(true)
 
@@ -1051,6 +1049,8 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = useState(null)
       const [status, setStatus] = useState('idle')
       const skipRef = useRef(true)
+      const [multiPreview, setMultiPreview] = useState('')
+      const [multiLog, setMultiLog] = useState([])
       const busPeers = useMemo(
         () => (data?.peers ?? []).filter((peer) => peer && peer.id && peer.id !== data?.characterId),
         [data],

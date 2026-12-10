@@ -245,8 +245,6 @@ export const DEFAULTS = {
     // 主回复之后再补一句（真消息，不需要拆分 agent 输出）
     followUp: {
       enabled: true,
-      chance: 0.35,
-      secondChance: 0.15,
       max: 2,
       gapMinMs: 1500,
       gapMaxMs: 4000,

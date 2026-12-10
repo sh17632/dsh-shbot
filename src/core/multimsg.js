@@ -1,14 +1,14 @@
 /**
  * 多条消息与主动开口：纯判定。
  *
- * 只做"该不该发、发几条、拿什么当由头"，不碰网络、不碰会话。
+ * 只做"该不该发、拿什么当由头、发出去的话合不合格"，不碰网络、不碰会话。
+ * 补话判定交给 LLM（见 buildFollowUpPrompt / parseFollowUpReply），
+ * 这里只保留最基本的门（关闭 / 收尾 / 防御 / 情绪为负）。
  */
 import { jaccard } from './tokenize.js'
 
 export const FOLLOW_UP_DEFAULTS = {
   enabled: true,
-  chance: 0.35,
-  secondChance: 0.15,
   max: 2,
   gapMinMs: 1500,
   gapMaxMs: 4000,
@@ -37,8 +37,6 @@ export function normalizeFollowUpConfig(raw = {}) {
   const base = { ...FOLLOW_UP_DEFAULTS, ...(raw ?? {}) }
   return {
     enabled: base.enabled !== false,
-    chance: clampNum(base.chance, 0, 1, FOLLOW_UP_DEFAULTS.chance),
-    secondChance: clampNum(base.secondChance, 0, 1, FOLLOW_UP_DEFAULTS.secondChance),
     max: Math.round(clampNum(base.max, 1, 3, FOLLOW_UP_DEFAULTS.max)),
     gapMinMs: Math.round(clampNum(base.gapMinMs, 300, 30000, FOLLOW_UP_DEFAULTS.gapMinMs)),
     gapMaxMs: Math.round(clampNum(base.gapMaxMs, 300, 60000, FOLLOW_UP_DEFAULTS.gapMaxMs)),
@@ -72,28 +70,19 @@ export function isQuietHour(hour, start, end) {
 }
 
 /**
- * 主回复之后要不要补一句。
- * @returns {{ send: boolean, reason: string }}
+ * 补话的基本门：关闭、收尾、防御、情绪为负时不问 LLM。
+ * @returns {{ ok: boolean, reason: string }}
  */
-export function decideFollowUp({ decision = null, emotion = null, config = {}, random = Math.random } = {}) {
+export function shouldAttemptFollowUp({ decision = null, emotion = null, config = {} } = {}) {
   const cfg = normalizeFollowUpConfig(config)
-  if (!cfg.enabled) return { send: false, reason: 'disabled' }
-  if (decision?.closing) return { send: false, reason: 'closing' }
-  if (Number(emotion?.valence ?? 0) < 0) return { send: false, reason: 'low-mood' }
-  if (decision?.mode === 'deflect') return { send: false, reason: 'deflect' }
-  if (random() >= cfg.chance) return { send: false, reason: 'chance' }
-  return { send: true, reason: 'chance-hit' }
+  if (!cfg.enabled) return { ok: false, reason: 'disabled' }
+  if (decision?.closing) return { ok: false, reason: 'closing' }
+  if (decision?.mode === 'deflect') return { ok: false, reason: 'deflect' }
+  if (Number(emotion?.valence ?? 0) < 0) return { ok: false, reason: 'low-mood' }
+  return { ok: true, reason: 'ok' }
 }
 
-/** 第二条补话的概率（比第一条低） */
-export function decideSecondFollowUp({ config = {}, random = Math.random } = {}) {
-  const cfg = normalizeFollowUpConfig(config)
-  if (!cfg.enabled || cfg.max < 2) return { send: false, reason: 'disabled' }
-  if (random() >= cfg.secondChance) return { send: false, reason: 'chance' }
-  return { send: true, reason: 'chance-hit' }
-}
-
-/** 返回两次发送之间的随机间隔 */
+/** 两次发送之间的随机间隔 */
 export function gapFor(config = {}, random = Math.random) {
   const cfg = normalizeFollowUpConfig(config)
   const lo = Math.min(cfg.gapMinMs, cfg.gapMaxMs)
@@ -180,22 +169,50 @@ export function acceptOutgoing(text, { previous = [], maxChars = 20 } = {}) {
   return { ok: true, text: value }
 }
 
-/** 补话的生成提示词（通用写法，不写死性别/世界观） */
-export function buildFollowUpPrompt({ lastLine = '', userText = '', scene = '', topic = null, maxChars = 20 } = {}) {
+/**
+ * 补话判定 + 生成：一次调用干两件事。
+ * 模型只输出 JSON：{"say":true,"lines":["...","..."]} 或 {"say":false}
+ */
+export function buildFollowUpPrompt({ replyText = '', userText = '', scene = '', maxChars = 20, maxLines = 2 } = {}) {
   return [
-    '接着刚才那句话，再补一句很短的话。',
-    `上一句：${String(lastLine ?? '').slice(0, 80)}`,
-    userText ? `对方刚才说：${String(userText ?? '').slice(0, 80)}` : '',
+    '角色刚回复完对方。判断角色接下来还会不会想再补一句。',
+    `对方说：${String(userText ?? '').slice(0, 120)}`,
+    `角色刚回：${String(replyText ?? '').slice(0, 200)}`,
     scene ? `场景：${String(scene ?? '').slice(0, 80)}` : '',
-    topic ? `可以提到的由头：${String(topic).slice(0, 30)}` : '',
-    '规则：',
-    `- 不超过 ${maxChars} 个字，一句话；`,
-    '- 用角色自己的口吻直接说出口的话，像发消息；',
-    '- 不要旁白、不要动作描写、不要第三人称叙述；',
-    '- 像想到什么就说什么，不要总结、不要重复上一句；',
-    '- 不要提问，不要解释设定；',
-    '- 只输出这句话本身。',
+    '按角色的性格和当下的气氛判断：',
+    '- 话已经说完了、或者在等对方回答 → 不要补；',
+    '- 角色还有想说的（补充、吐槽、分享、反问、改口）→ 补，写成 1 到 ' + maxLines + ' 条很短的话；',
+    '- 每条不超过 ' + maxChars + ' 个字，像发消息，不要旁白、不要动作描写；',
+    '- 不要重复角色刚说的话。',
+    '只输出 JSON，不要解释：',
+    '{"say":true,"lines":["补的话"]}',
+    '或',
+    '{"say":false}',
   ].filter(Boolean).join('\n')
+}
+
+/** 解析补话 JSON；解析不出来就当"不补" */
+export function parseFollowUpReply(raw, { maxLines = 2, maxChars = 20 } = {}) {
+  const text = String(raw ?? '').trim()
+  if (!text) return { say: false, lines: [] }
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) return { say: false, lines: [] }
+  let parsed
+  try {
+    parsed = JSON.parse(text.slice(start, end + 1))
+  } catch {
+    return { say: false, lines: [] }
+  }
+  if (parsed?.say !== true) return { say: false, lines: [] }
+  const list = Array.isArray(parsed?.lines) ? parsed.lines : (typeof parsed?.text === 'string' ? [parsed.text] : [])
+  const lines = list
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean)
+    .slice(0, Math.max(1, Number(maxLines) || 1))
+    .map((item) => item.slice(0, Math.max(4, Number(maxChars) || 20)))
+  if (lines.length === 0) return { say: false, lines: [] }
+  return { say: true, lines }
 }
 
 /** 主动开口的生成提示词 */

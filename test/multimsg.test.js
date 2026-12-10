@@ -5,13 +5,13 @@ import {
   acceptOutgoing,
   buildFollowUpPrompt,
   buildProactivePrompt,
-  decideFollowUp,
-  decideSecondFollowUp,
   gapFor,
   isQuietHour,
   normalizeFollowUpConfig,
   normalizeProactiveConfig,
+  parseFollowUpReply,
   pickTopic,
+  shouldAttemptFollowUp,
   shouldProactive,
   tooSimilar,
 } from '../src/core/multimsg.js'
@@ -19,8 +19,7 @@ import {
 const now = new Date('2026-12-11T12:00:00').getTime()
 
 test('配置：补话参数会被夹到合法范围', () => {
-  const cfg = normalizeFollowUpConfig({ chance: 9, max: 9, gapMinMs: 1, gapMaxMs: 999999, maxChars: 1 })
-  assert.equal(cfg.chance, 1)
+  const cfg = normalizeFollowUpConfig({ max: 9, gapMinMs: 1, gapMaxMs: 999999, maxChars: 1 })
   assert.equal(cfg.max, 3)
   assert.equal(cfg.gapMinMs, 300)
   assert.equal(cfg.gapMaxMs, 60000)
@@ -42,19 +41,41 @@ test('安静时段：支持跨零点', () => {
   assert.equal(isQuietHour(5, 5, 5), false)
 })
 
-test('补话：关闭、收尾、低情绪、概率不中都不发', () => {
-  assert.equal(decideFollowUp({ config: { enabled: false } }).send, false)
-  assert.equal(decideFollowUp({ decision: { closing: true }, config: {} }).reason, 'closing')
-  assert.equal(decideFollowUp({ emotion: { valence: -0.2 }, config: {} }).reason, 'low-mood')
-  assert.equal(decideFollowUp({ decision: { mode: 'deflect' }, config: {} }).reason, 'deflect')
-  assert.equal(decideFollowUp({ config: { chance: 0.5 }, random: () => 0.9 }).reason, 'chance')
-  assert.equal(decideFollowUp({ config: { chance: 0.5 }, random: () => 0.1 }).send, true)
+test('补话门：关闭、收尾、防御、低情绪都不问模型', () => {
+  assert.equal(shouldAttemptFollowUp({ config: { enabled: false } }).reason, 'disabled')
+  assert.equal(shouldAttemptFollowUp({ decision: { closing: true }, config: {} }).reason, 'closing')
+  assert.equal(shouldAttemptFollowUp({ decision: { mode: 'deflect' }, config: {} }).reason, 'deflect')
+  assert.equal(shouldAttemptFollowUp({ emotion: { valence: -0.2 }, config: {} }).reason, 'low-mood')
+  assert.equal(shouldAttemptFollowUp({ config: {} }).ok, true)
 })
 
-test('补话：第二条概率更低，且受 max 限制', () => {
-  assert.equal(decideSecondFollowUp({ config: { max: 1 }, random: () => 0 }).reason, 'disabled')
-  assert.equal(decideSecondFollowUp({ config: { max: 2, secondChance: 0.2 }, random: () => 0.9 }).send, false)
-  assert.equal(decideSecondFollowUp({ config: { max: 2, secondChance: 0.2 }, random: () => 0.1 }).send, true)
+test('解析：say=true 取 lines，超长截断', () => {
+  const parsed = parseFollowUpReply('{"say":true,"lines":["汤要凉了","先吃口热的"]}', { maxLines: 2, maxChars: 20 })
+  assert.equal(parsed.say, true)
+  assert.deepEqual(parsed.lines, ['汤要凉了', '先吃口热的'])
+})
+
+test('解析：最多取 maxLines 条', () => {
+  const parsed = parseFollowUpReply('{"say":true,"lines":["一","二","三"]}', { maxLines: 1, maxChars: 10 })
+  assert.deepEqual(parsed.lines, ['一'])
+})
+
+test('解析：say=false、坏 JSON、空串都当不补', () => {
+  assert.equal(parseFollowUpReply('{"say":false}').say, false)
+  assert.equal(parseFollowUpReply('不补').say, false)
+  assert.equal(parseFollowUpReply('').say, false)
+  assert.equal(parseFollowUpReply('{"say":true,"lines":[]}').say, false)
+})
+
+test('解析：容忍前后有多余文字', () => {
+  const parsed = parseFollowUpReply('好的，结果如下：{"say":true,"lines":["嗯"]} 完毕', { maxChars: 10 })
+  assert.equal(parsed.say, true)
+  assert.deepEqual(parsed.lines, ['嗯'])
+})
+
+test('解析：text 字段兼容成一条 lines', () => {
+  const parsed = parseFollowUpReply('{"say":true,"text":"走啦"}', { maxChars: 10 })
+  assert.deepEqual(parsed.lines, ['走啦'])
 })
 
 test('间隔：落在配置区间内', () => {
@@ -123,10 +144,11 @@ test('发送校验：空、超长、重复都拒', () => {
   assert.equal(ok.text, '汤要凉了。')
 })
 
-test('提示词：不含性别限定，带字数限制', () => {
-  const follow = buildFollowUpPrompt({ lastLine: '好', maxChars: 20 })
+test('提示词：不含性别限定，带字数和条数限制', () => {
+  const follow = buildFollowUpPrompt({ replyText: '好', userText: '吃了吗', maxChars: 20, maxLines: 2 })
   assert.doesNotMatch(follow, /她|他/)
   assert.match(follow, /20/)
+  assert.match(follow, /"say"/)
   const proactive = buildProactivePrompt({ topic: { text: '刚下班' }, maxChars: 24 })
   assert.doesNotMatch(proactive, /她|他/)
   assert.match(proactive, /在吗/)

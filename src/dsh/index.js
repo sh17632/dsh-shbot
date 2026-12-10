@@ -54,12 +54,12 @@ import {
   acceptOutgoing,
   buildFollowUpPrompt,
   buildProactivePrompt,
-  decideFollowUp,
-  decideSecondFollowUp,
   gapFor,
   normalizeFollowUpConfig,
   normalizeProactiveConfig,
+  parseFollowUpReply,
   pickTopic,
+  shouldAttemptFollowUp,
   shouldProactive,
 } from '../core/multimsg.js'
 import { jaccard } from '../core/tokenize.js'
@@ -2399,26 +2399,33 @@ class Runtime {
   /** 回复之后：按概率补一两条 */
   async scheduleFollowUps({ sessionId, lastLine = '', userText = '' } = {}) {
     const cfg = normalizeFollowUpConfig(this.config.messaging?.followUp ?? {})
-    if (!cfg.enabled) return
-    const first = decideFollowUp({ decision: this.lastDecision ?? null, emotion: this.state ?? null, config: cfg })
-    if (!first.send) {
-      this.logMultimsg({ type: 'followup', reason: 'skip:' + first.reason })
+    const gate = shouldAttemptFollowUp({ decision: this.lastDecision ?? null, emotion: this.state ?? null, config: cfg })
+    if (!gate.ok) {
+      this.logMultimsg({ type: 'followup', reason: 'skip:' + gate.reason })
       await this.saveMultimsg()
       return
     }
-    const sceneText = this.lastSceneText ?? ''
+    const prompt = buildFollowUpPrompt({
+      replyText: lastLine,
+      userText,
+      scene: this.lastSceneText ?? '',
+      maxChars: cfg.maxChars,
+      maxLines: cfg.max,
+    })
+    // 判定和生成同一次调用；失败就当"不补"
+    const raw = await this.generateShortLine({ user: prompt, maxTokens: 500, timeoutMs: 20000 })
+    const parsed = parseFollowUpReply(raw, { maxLines: cfg.max, maxChars: cfg.maxChars })
+    if (!parsed.say) {
+      this.logMultimsg({ type: 'followup', reason: raw ? 'skip:model-no' : 'skip:call-failed' })
+      await this.saveMultimsg()
+      return
+    }
+    const queue = [...parsed.lines]
     const sentTexts = []
-    let index = 0
     const sendOne = async () => {
-      index += 1
-      const prompt = buildFollowUpPrompt({
-        lastLine: sentTexts.at(-1) ?? lastLine,
-        userText: index === 1 ? userText : '',
-        scene: sceneText,
-        maxChars: cfg.maxChars,
-      })
-      const raw = await this.generateShortLine({ user: prompt, maxTokens: 90 })
-      const accepted = acceptOutgoing(raw, { previous: [lastLine, ...sentTexts], maxChars: cfg.maxChars })
+      const next = queue.shift()
+      if (!next) return
+      const accepted = acceptOutgoing(next, { previous: [lastLine, ...sentTexts], maxChars: cfg.maxChars })
       if (!accepted.ok) {
         this.logMultimsg({ type: 'followup', reason: 'skip:' + accepted.reason })
         await this.saveMultimsg()
@@ -2433,10 +2440,7 @@ class Runtime {
       sentTexts.push(accepted.text)
       this.logMultimsg({ type: 'followup', text: accepted.text, reason: 'sent' })
       await this.saveMultimsg()
-      if (index < cfg.max) {
-        const second = decideSecondFollowUp({ config: cfg })
-        if (second.send) this.armFollowTimer(sendOne, gapFor(cfg))
-      }
+      if (queue.length > 0) this.armFollowTimer(sendOne, gapFor(cfg))
     }
     this.armFollowTimer(sendOne, gapFor(cfg))
   }
@@ -2542,23 +2546,25 @@ class Runtime {
         user: buildProactivePrompt({ topic, scene: this.lastSceneText ?? '', maxChars: proCfg.maxChars }),
         maxTokens: 90,
       })
-      return { text: acceptOutgoing(raw, { maxChars: proCfg.maxChars }).text ?? raw }
+      return { say: Boolean(raw), text: acceptOutgoing(raw, { maxChars: proCfg.maxChars }).text ?? raw }
     }
     let lastLine = String(this.lastAssistantText ?? '').trim()
-    if (!lastLine) {
-      try {
-        const rows = this.chatLog?.length
-          ? this.chatLog
-          : (await readJson(path.join(this.root, this.config.character.id, 'chat-log.json')).catch(() => null)) ?? []
-        const last = [...rows].reverse().find((turn) => String(turn?.her ?? '').trim())
-        lastLine = String(last?.her ?? '').trim().slice(0, 80)
-      } catch { lastLine = '' }
-    }
+    let lastUser = ''
+    try {
+      const rows = this.chatLog?.length
+        ? this.chatLog
+        : (await readJson(path.join(this.root, this.config.character.id, 'chat-log.json')).catch(() => null)) ?? []
+      const last = [...rows].reverse().find((turn) => String(turn?.her ?? '').trim())
+      if (!lastLine) lastLine = String(last?.her ?? '').trim().slice(0, 80)
+      lastUser = String(last?.you ?? '').trim().slice(0, 80)
+    } catch { /* 忽略 */ }
     const raw = await this.generateShortLine({
-      user: buildFollowUpPrompt({ lastLine, topic: topic?.text ?? null, maxChars: followCfg.maxChars }),
-      maxTokens: 90,
+      user: buildFollowUpPrompt({ replyText: lastLine, userText: lastUser, scene: this.lastSceneText ?? '', maxChars: followCfg.maxChars, maxLines: followCfg.max }),
+      maxTokens: 500,
+      timeoutMs: 20000,
     })
-    return { text: acceptOutgoing(raw, { maxChars: followCfg.maxChars }).text ?? raw }
+    const parsed = parseFollowUpReply(raw, { maxLines: followCfg.max, maxChars: followCfg.maxChars })
+    return { say: parsed.say, text: parsed.lines.join(' / ') }
   }
 
   /** 探针：看看插件能不能摸到当前会话对象（只读，不改任何东西） */

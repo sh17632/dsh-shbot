@@ -2359,7 +2359,7 @@ class Runtime {
   async generateShortLine({ system = '', user = '', maxTokens = 80, timeoutMs = 15000 } = {}) {
     if (!this.complete) return ''
     try {
-      const raw = await this.complete({ system, user, maxTokens, timeoutMs })
+      const raw = await this.complete({ system: system || '只输出这一句话，不要解释。', user, maxTokens, timeoutMs })
       return String(raw ?? '').trim()
     } catch {
       return ''

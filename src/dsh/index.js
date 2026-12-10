@@ -2310,8 +2310,9 @@ class Runtime {
     const session = agent.session
     if (!session || typeof session.append !== 'function') return { ok: false, reason: 'no-session-append' }
     const { randomUUID } = await import('node:crypto')
-    const baseTurn = Number(agent?.phase?.lastTurn?.turn ?? agent?.phase?.lastTurn ?? 0) || 0
-    const turn = Math.max(baseTurn, Number(this.lastAppendedTurn) || 0) + 1
+    const phaseTurn = Number(agent?.phase?.turn ?? 0) || 0
+    const turn = Math.max(phaseTurn, Number(this.lastAppendedTurn) || 0) + 1
+    const step = 1
     const message = {
       id: randomUUID(),
       role: 'assistant',
@@ -2324,16 +2325,30 @@ class Runtime {
       },
     }
     try {
+      // 补齐一轮的完整生命周期，否则 UI 会卡在没有 turn/end 的残轮上
+      session.append('turn/start', { turn })
+      session.append('step/start', { turn, step })
       const result = session.append('assistant/message', {
         turn,
-        step: 0,
+        step,
         message,
         usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, cacheReadTokens: 0 },
         stream: [],
       }, { surfaceOp: 'append' })
+      session.append('step/end', { turn, step })
+      session.append('turn/end', { turn, reason: { kind: 'completed' } })
+      // 把 agent 的计数器推到我们用的号，下一轮真实对话才不会重号
+      let phaseSynced = false
+      try {
+        if (agent.phase) {
+          agent.phase.turn = turn
+          agent.phase.step = 0
+          phaseSynced = true
+        }
+      } catch { phaseSynced = false }
       this.lastAppendedTurn = turn
       await this.saveMultimsg()
-      return { ok: true, seq: result?.seq ?? result ?? null, turn }
+      return { ok: true, seq: result?.seq ?? result ?? null, turn, phaseTurn, phaseSynced }
     } catch (error) {
       return { ok: false, reason: 'append-failed', error: String(error?.message ?? error) }
     }
@@ -2538,6 +2553,13 @@ class Runtime {
   }
 
   /** 探针：看看插件能不能摸到当前会话对象（只读，不改任何东西） */
+  async appendTurnProbe({ sessionId = null, text: body = '' } = {}) {
+    this.lastAppendedTurn = 0
+    const result = await this.appendAssistantRaw({ sessionId, text: body || '（补话轮次结构测试）' })
+    const agent = await this.resolveAgentFor(sessionId)
+    return { ...result, phaseAfter: Number(agent?.phase?.turn ?? 0) || 0 }
+  }
+
   async probeAgent({ sessionId = null } = {}) {
     await this.load()
     const id = String(sessionId ?? '').trim()
@@ -3022,6 +3044,8 @@ function createRpcHandler(runtime) {
       case 'multimsg.log':
         await runtime.load()
         return rpcOk({ log: runtime.multimsg?.log ?? [], config: { followUp: runtime.config.messaging?.followUp ?? null, proactive: runtime.config.proactive ?? null } })
+      case 'debug.appendTurn':
+        return rpcOk(await runtime.appendTurnProbe(payload ?? {}))
       case 'debug.probe':
         return rpcOk(await runtime.probeAgent(payload ?? {}))
       case 'schedule.get':

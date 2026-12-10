@@ -909,6 +909,8 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = useState(() => build(data.state))
       const [status, setStatus] = useState('idle')
       const skipRef = useRef(true)
+      const [multiPreview, setMultiPreview] = useState('')
+      const [multiLog, setMultiLog] = useState([])
       const [elastic, setElastic] = useState(null)
       const elasticSkip = useRef(true)
 
@@ -1082,6 +1084,8 @@ window.__ModuleLoader__.load({
       const msg = (patch) => setDraft({ ...draft, messaging: { ...draft.messaging, ...patch } })
       const rhy = (patch) => setDraft({ ...draft, rhythm: { ...draft.rhythm, ...patch } })
       const bus = (patch) => setDraft({ ...draft, bus: { ...(draft.bus ?? {}), ...patch } })
+      const follow = (patch) => setDraft({ ...draft, messaging: { ...draft.messaging, followUp: { ...(draft.messaging.followUp ?? {}), ...patch } } })
+      const pro = (patch) => setDraft({ ...draft, proactive: { ...(draft.proactive ?? {}), ...patch } })
       const statusText = { idle: '', saving: '保存中…', saved: '已保存', error: '保存失败' }[status]
 
       const field = (label, value, onChange, hint) => h(React.Fragment, null,
@@ -1134,6 +1138,47 @@ window.__ModuleLoader__.load({
           }),
           draft.messaging.emojiEnabled !== false
             ? rangeField('表情概率', draft.messaging.emojiChance, (v) => msg({ emojiChance: v }), '0~1，越高越常带表情. 默认 0.35.')
+            : null,
+          h('div', { className: 'cmp-card-sub' }, '💬 多条与主动'),
+          h(Switch, {
+            checked: draft.messaging.followUp?.enabled !== false,
+            onChange: (v) => follow({ enabled: v }),
+            label: '允许补话',
+            hint: '说完一句后，隔几秒再补一句；真消息，不需要拆分主回复',
+          }),
+          field('补话概率(%)', Math.round((draft.messaging.followUp?.chance ?? 0.35) * 100), (v) => follow({ chance: (Number(v) || 0) / 100 }), '0–100，默认 35'),
+          field('每次最多几条', draft.messaging.followUp?.max ?? 2, (v) => follow({ max: v }), '1–3，默认 2'),
+          field('补话间隔最小(ms)', draft.messaging.followUp?.gapMinMs ?? 1500, (v) => follow({ gapMinMs: v }), '默认 1500'),
+          field('补话间隔最大(ms)', draft.messaging.followUp?.gapMaxMs ?? 4000, (v) => follow({ gapMaxMs: v }), '默认 4000'),
+          h(Switch, {
+            checked: draft.proactive?.enabled === true,
+            onChange: (v) => pro({ enabled: v }),
+            label: '允许主动开口',
+            hint: '你不说话时她先发一条（要挂由头，默认关闭）',
+          }),
+          field('静默多久才主动(分钟)', draft.proactive?.idleMinutes ?? 25, (v) => pro({ idleMinutes: v }), '默认 25'),
+          field('主动冷却(分钟)', draft.proactive?.cooldownMinutes ?? 90, (v) => pro({ cooldownMinutes: v }), '默认 90'),
+          field('每天最多主动几条', draft.proactive?.dailyLimit ?? 3, (v) => pro({ dailyLimit: v }), '默认 3'),
+          field('免打扰开始(0-23)', draft.proactive?.quietStart ?? 0, (v) => pro({ quietStart: v }), '默认 0'),
+          field('免打扰结束(0-24)', draft.proactive?.quietEnd ?? 7, (v) => pro({ quietEnd: v }), '默认 7'),
+          h('div', { className: 'cmp-row', style: { justifyContent: 'flex-start', gap: 8, flexWrap: 'wrap' } },
+            h('button', {
+              className: 'cmp-btn',
+              onClick: async () => {
+                try { setMultiPreview((await callApi('multimsg.preview', { kind: 'followup' })).text ?? '') } catch (e) { onError(e.message) }
+              },
+            }, '预览一条补充'),
+            h('button', {
+              className: 'cmp-btn',
+              onClick: async () => {
+                try { setMultiLog((await callApi('multimsg.log')).log ?? []) } catch (e) { onError(e.message) }
+              },
+            }, '刷新记录'),
+          ),
+          multiPreview ? h('p', { className: 'cmp-hint' }, '示例：' + multiPreview) : null,
+          multiLog.length > 0
+            ? h('div', null, multiLog.slice(-5).map((item, index) => h('p', { className: 'cmp-hint', key: index },
+              new Date(item.at).toLocaleTimeString('zh-CN') + ' ' + (item.type === 'proactive' ? '主动' : '补话') + ' ' + (item.text || item.reason || ''))))
             : null,
           h('div', { className: 'cmp-card-sub' }, '🔞 成人向'),
           h(Switch, {

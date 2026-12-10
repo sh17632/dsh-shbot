@@ -242,6 +242,30 @@ export const DEFAULTS = {
     quietHours: [23, 8],
     reluctantWords: ['随便', '行吧', '都行', '听你的', '算了', '你说啥是啥'],
     reluctantDelta: { affection: -0.5, valence: -0.1, dominance: -0.05 },
+    // 主回复之后再补一句（真消息，不需要拆分 agent 输出）
+    followUp: {
+      enabled: true,
+      chance: 0.35,
+      secondChance: 0.15,
+      max: 2,
+      gapMinMs: 1500,
+      gapMaxMs: 4000,
+      maxChars: 20,
+    },
+  },
+
+  // 主动开口：默认关闭，打开后按静默/冷却/每日上限触发
+  proactive: {
+    enabled: false,
+    idleMinutes: 25,
+    cooldownMinutes: 90,
+    dailyLimit: 3,
+    quietStart: 0,
+    quietEnd: 7,
+    maxParts: 2,
+    gapMinMs: 2000,
+    gapMaxMs: 5000,
+    maxChars: 24,
   },
 
   rhythm: {

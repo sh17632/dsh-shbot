@@ -50,6 +50,18 @@ import { createReconcileModule } from '../modules/reconcile/index.js'
 // 插件仓库根目录（src/dsh/index.js -> ../..），用于读版本号
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 import { appendTurns, repeatedPhrases, trimTurns } from '../core/history.js'
+import {
+  acceptOutgoing,
+  buildFollowUpPrompt,
+  buildProactivePrompt,
+  decideFollowUp,
+  decideSecondFollowUp,
+  gapFor,
+  normalizeFollowUpConfig,
+  normalizeProactiveConfig,
+  pickTopic,
+  shouldProactive,
+} from '../core/multimsg.js'
 import { jaccard } from '../core/tokenize.js'
 import { checkRate, inboundBody, inboundText, needsReply, parseInbound, peersFromSessions, recordSend, resolvePeer } from '../core/bus.js'
 import { createHeuristicExtractor } from '../core/extract.js'
@@ -236,6 +248,17 @@ class Runtime {
       ?? await readJson(path.join(this.root, characterId, 'schedule.json')).catch(() => null)
     this.schedule = savedSchedule ? normalizeSchedule(savedSchedule) : null
     if (overrides?.extraction?.strategy) this.config.extraction.strategy = overrides.extraction.strategy
+    // 多条消息与主动开口
+    this.multimsgPath = path.join(this.root, characterId, 'multimsg.json')
+    const savedMulti = await readJson(this.multimsgPath).catch(() => null)
+    this.multimsg = {
+      date: String(savedMulti?.date ?? ''),
+      proactiveCount: Number(savedMulti?.proactiveCount ?? 0),
+      lastProactiveAt: Number(savedMulti?.lastProactiveAt ?? 0) || null,
+      log: Array.isArray(savedMulti?.log) ? savedMulti.log.slice(-10) : [],
+    }
+    this.followTimers = this.followTimers ?? new Set()
+    this.lastAppendedTurn = Number(savedMulti?.lastAppendedTurn ?? 0) || 0
     this.complete = this.createComplete()
     this.extractor = this.createExtractor()
     this.embedder = this.config.embedding.mode === 'external'
@@ -303,7 +326,10 @@ class Runtime {
     rhythm.preReplyDelay = Boolean(rhythm.preReplyDelay)
     rhythm.maxDelayMs = clampInt(rhythm.maxDelayMs, 0, 60000, 12000)
 
+    messaging.followUp = normalizeFollowUpConfig({ ...(this.config.messaging.followUp ?? {}), ...(patch?.messaging?.followUp ?? {}) })
+    const proactive = normalizeProactiveConfig({ ...(this.config.proactive ?? {}), ...(patch?.proactive ?? {}) })
     this.config.messaging = messaging
+    this.config.proactive = proactive
     this.config.rhythm = rhythm
     const embedding = { ...this.config.embedding, ...(patch?.embedding ?? {}) }
     if (typeof embedding.url === 'string') embedding.url = embedding.url.trim().slice(0, 300)
@@ -792,6 +818,10 @@ class Runtime {
     const messages = payload?.messages ?? []
     const userText = textOf(messages[messages.length - 1])
     if (!userText) return
+    this.activeSessionId = String(payload?.agent?.session?.id ?? payload?.agent?.sessionId ?? this.activeSessionId ?? '')
+    this.lastUserAt = Date.now()
+    this.clearFollowTimers()
+    this.ensureProactiveTimer()
     void writeJson(path.join(this.root, this.config.character.id, 'last-user.json'), {
       at: new Date().toISOString(),
       text: userText,
@@ -1024,6 +1054,8 @@ class Runtime {
     this.recentAnchors = [...(this.recentAnchors ?? []), ...finalAnchors.map((item) => item.text)].slice(-6)
     const anchorsText = renderAnchors(finalAnchors)
     const planWithPoint = { ...plan, emotionHint: emotionHint(this.state, posture) }
+    this.lastDecision = decision
+    this.lastSceneText = sceneSnapshot(scene, knownPlaces).herPlace
     const inbound = parseInbound(userText)
     const suppressAsk = Boolean(inbound) || (this.questionStreak ?? 0) >= 2
     if ((scene.updatedAt ?? 0) < (this.lastAssistantAt ?? 0) && this.chain) {
@@ -1560,6 +1592,18 @@ class Runtime {
       her: String(assistantText ?? ''),
     }].slice(-chatLimit)
     void writeJson(path.join(this.root, this.config.character.id, 'chat-log.json'), this.chatLog).catch(() => {})
+    this.lastAssistantText = assistantText
+    if (turn?.sessionId || this.activeSessionId) {
+      const followSession = String(turn?.sessionId ?? this.activeSessionId ?? '')
+      const followUser = String(turn?.userText ?? '')
+      void (async () => {
+        try {
+          await this.load()
+          this.activeSessionId = followSession || this.activeSessionId
+          await this.scheduleFollowUps({ sessionId: this.activeSessionId, lastLine: assistantText, userText: followUser })
+        } catch { /* 补话失败不影响本轮 */ }
+      })()
+    }
 
     this.enqueue(async () => {
       const dbg = (stage) => void writeJson(path.join(this.root, this.config.character.id, 'last-post.json'), { at: new Date().toISOString(), stage }).catch(() => {})
@@ -2239,6 +2283,244 @@ class Runtime {
     }
   }
 
+  /* ---------------- 多条消息与主动开口 ---------------- */
+
+  async resolveAgentFor(sessionId) {
+    const id = String(sessionId ?? '').trim()
+    if (!id) return null
+    const agents = this.ctx.get?.('agents')
+    try {
+      const direct = agents?.get?.(id)
+      if (direct) return direct
+    } catch { /* ignore */ }
+    const controller = this.ctx.get?.('sessionController')
+    try {
+      const found = controller?.agents?.resolveAgent ? await controller.agents.resolveAgent(id) : undefined
+      return found?.agent ?? null
+    } catch {
+      return null
+    }
+  }
+
+  /** 用完整字段追加一条 assistant 消息（缺字段会打崩会话投影） */
+  async appendAssistantRaw({ sessionId, text: body }) {
+    const agent = await this.resolveAgentFor(sessionId)
+    if (!agent) return { ok: false, reason: 'no-agent' }
+    if (agent.status && agent.status !== 'idle') return { ok: false, reason: 'agent-busy' }
+    const session = agent.session
+    if (!session || typeof session.append !== 'function') return { ok: false, reason: 'no-session-append' }
+    const { randomUUID } = await import('node:crypto')
+    const baseTurn = Number(agent?.phase?.lastTurn?.turn ?? agent?.phase?.lastTurn ?? 0) || 0
+    const turn = Math.max(baseTurn, Number(this.lastAppendedTurn) || 0) + 1
+    const message = {
+      id: randomUUID(),
+      role: 'assistant',
+      content: [{ type: 'text', text: String(body ?? '') }],
+      source: {
+        kind: 'model',
+        provider: 'plugin',
+        model: 'multimsg',
+        replayState: { blocks: [{ type: 'text' }] },
+      },
+    }
+    try {
+      const result = session.append('assistant/message', {
+        turn,
+        step: 0,
+        message,
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, cacheReadTokens: 0 },
+        stream: [],
+      }, { surfaceOp: 'append' })
+      this.lastAppendedTurn = turn
+      await this.saveMultimsg()
+      return { ok: true, seq: result?.seq ?? result ?? null, turn }
+    } catch (error) {
+      return { ok: false, reason: 'append-failed', error: String(error?.message ?? error) }
+    }
+  }
+
+  async saveMultimsg() {
+    if (!this.multimsgPath) return
+    await writeJson(this.multimsgPath, {
+      date: this.multimsg?.date ?? '',
+      proactiveCount: this.multimsg?.proactiveCount ?? 0,
+      lastProactiveAt: this.multimsg?.lastProactiveAt ?? null,
+      lastAppendedTurn: this.lastAppendedTurn ?? 0,
+      log: (this.multimsg?.log ?? []).slice(-10),
+    }).catch(() => {})
+  }
+
+  logMultimsg(entry) {
+    if (!this.multimsg) this.multimsg = { date: '', proactiveCount: 0, lastProactiveAt: null, log: [] }
+    this.multimsg.log = [...(this.multimsg.log ?? []), { at: Date.now(), ...entry }].slice(-10)
+  }
+
+  /** 生成一句短话 */
+  async generateShortLine({ system = '', user = '', maxTokens = 80, timeoutMs = 15000 } = {}) {
+    if (!this.complete) return ''
+    try {
+      const raw = await this.complete({ system, user, maxTokens, timeoutMs })
+      return String(raw ?? '').trim()
+    } catch {
+      return ''
+    }
+  }
+
+  /** 回复之后：按概率补一两条 */
+  async scheduleFollowUps({ sessionId, lastLine = '', userText = '' } = {}) {
+    const cfg = normalizeFollowUpConfig(this.config.messaging?.followUp ?? {})
+    if (!cfg.enabled) return
+    const first = decideFollowUp({ decision: this.lastDecision ?? null, emotion: this.state ?? null, config: cfg })
+    if (!first.send) {
+      this.logMultimsg({ type: 'followup', reason: 'skip:' + first.reason })
+      await this.saveMultimsg()
+      return
+    }
+    const sceneText = this.lastSceneText ?? ''
+    const sentTexts = []
+    let index = 0
+    const sendOne = async () => {
+      index += 1
+      const prompt = buildFollowUpPrompt({
+        lastLine: sentTexts.at(-1) ?? lastLine,
+        userText: index === 1 ? userText : '',
+        scene: sceneText,
+        maxChars: cfg.maxChars,
+      })
+      const raw = await this.generateShortLine({ user: prompt, maxTokens: 90 })
+      const accepted = acceptOutgoing(raw, { previous: [lastLine, ...sentTexts], maxChars: cfg.maxChars })
+      if (!accepted.ok) {
+        this.logMultimsg({ type: 'followup', reason: 'skip:' + accepted.reason })
+        await this.saveMultimsg()
+        return
+      }
+      const appended = await this.appendAssistantRaw({ sessionId, text: accepted.text })
+      if (!appended.ok) {
+        this.logMultimsg({ type: 'followup', reason: 'append-failed:' + appended.reason })
+        await this.saveMultimsg()
+        return
+      }
+      sentTexts.push(accepted.text)
+      this.logMultimsg({ type: 'followup', text: accepted.text, reason: 'sent' })
+      await this.saveMultimsg()
+      if (index < cfg.max) {
+        const second = decideSecondFollowUp({ config: cfg })
+        if (second.send) this.armFollowTimer(sendOne, gapFor(cfg))
+      }
+    }
+    this.armFollowTimer(sendOne, gapFor(cfg))
+  }
+
+  armFollowTimer(fn, delayMs) {
+    const timer = setTimeout(() => {
+      this.followTimers?.delete(timer)
+      void fn().catch(() => {})
+    }, Math.max(200, Number(delayMs) || 1000))
+    this.followTimers?.add(timer)
+    return timer
+  }
+
+  clearFollowTimers() {
+    for (const timer of this.followTimers ?? []) clearTimeout(timer)
+    this.followTimers?.clear()
+  }
+
+  /** 主动开口：只在打开开关时启动，每分钟看一次 */
+  ensureProactiveTimer() {
+    if (this.proactiveTimer) return
+    const cfg = normalizeProactiveConfig(this.config.proactive ?? {})
+    if (!cfg.enabled) return
+    this.proactiveTimer = setInterval(() => {
+      void this.tickProactive().catch(() => {})
+    }, 60_000)
+    // 别拖住进程退出
+    this.proactiveTimer.unref?.()
+  }
+
+  async tickProactive() {
+    const cfg = normalizeProactiveConfig(this.config.proactive ?? {})
+    if (!cfg.enabled) return
+    const sessionId = this.activeSessionId
+    if (!sessionId) return
+    const today = this.scheduleDayKey()
+    if (!this.multimsg || this.multimsg.date !== today) {
+      this.multimsg = { ...(this.multimsg ?? {}), date: today, proactiveCount: 0 }
+    }
+    const verdict = shouldProactive({
+      now: Date.now(),
+      lastUserAt: this.lastUserAt ?? null,
+      lastProactiveAt: this.multimsg?.lastProactiveAt ?? null,
+      todayCount: this.multimsg?.proactiveCount ?? 0,
+      schedule: this.schedule ?? null,
+      emotion: this.state ?? null,
+      config: cfg,
+    })
+    if (!verdict.send) {
+      if (verdict.reason !== 'too-soon') this.logMultimsg({ type: 'proactive', reason: 'skip:' + verdict.reason })
+      return
+    }
+    const topic = pickTopic({
+      schedule: this.schedule ?? null,
+      scene: { place: this.lastSceneText ?? '' },
+      memories: this.store?.all?.() ?? [],
+      now: Date.now(),
+    })
+    if (!topic) {
+      this.logMultimsg({ type: 'proactive', reason: 'skip:no-topic' })
+      return
+    }
+    const prompt = buildProactivePrompt({
+      topic,
+      scene: this.lastSceneText ?? '',
+      timeText: new Date().toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+      maxChars: cfg.maxChars,
+    })
+    const raw = await this.generateShortLine({ user: prompt, maxTokens: 90 })
+    const accepted = acceptOutgoing(raw, { maxChars: cfg.maxChars })
+    if (!accepted.ok) {
+      this.logMultimsg({ type: 'proactive', reason: 'skip:' + accepted.reason })
+      await this.saveMultimsg()
+      return
+    }
+    const appended = await this.appendAssistantRaw({ sessionId, text: accepted.text })
+    if (!appended.ok) {
+      this.logMultimsg({ type: 'proactive', reason: 'append-failed:' + appended.reason })
+      await this.saveMultimsg()
+      return
+    }
+    this.multimsg = {
+      ...(this.multimsg ?? {}),
+      proactiveCount: Number(this.multimsg?.proactiveCount ?? 0) + 1,
+      lastProactiveAt: Date.now(),
+      date: today,
+    }
+    this.logMultimsg({ type: 'proactive', text: accepted.text, reason: 'sent' })
+    await this.saveMultimsg()
+  }
+
+  async multimsgPreview({ kind = 'followup' } = {}) {
+    await this.load()
+    const followCfg = normalizeFollowUpConfig(this.config.messaging?.followUp ?? {})
+    const proCfg = normalizeProactiveConfig(this.config.proactive ?? {})
+    const topic = pickTopic({
+      schedule: this.schedule ?? null,
+      scene: { place: this.lastSceneText ?? '' },
+      memories: this.store?.all?.() ?? [],
+    })
+    if (kind === 'proactive') {
+      const raw = await this.generateShortLine({
+        user: buildProactivePrompt({ topic, scene: this.lastSceneText ?? '', maxChars: proCfg.maxChars }),
+        maxTokens: 90,
+      })
+      return { text: acceptOutgoing(raw, { maxChars: proCfg.maxChars }).text ?? raw }
+    }
+    const raw = await this.generateShortLine({
+      user: buildFollowUpPrompt({ lastLine: this.lastAssistantText ?? '', topic: topic?.text ?? null, maxChars: followCfg.maxChars }),
+      maxTokens: 90,
+    })
+    return { text: acceptOutgoing(raw, { maxChars: followCfg.maxChars }).text ?? raw }
+  }
+
   /** 探针：看看插件能不能摸到当前会话对象（只读，不改任何东西） */
   async probeAgent({ sessionId = null } = {}) {
     await this.load()
@@ -2581,6 +2863,7 @@ class Runtime {
       typing: [...this.typing.keys()],
       settings: {
         messaging: this.config.messaging,
+      proactive: this.config.proactive,
         rhythm: this.config.rhythm,
         embedding: this.config.embedding,
         memory: this.config.memory,
@@ -2718,6 +3001,11 @@ function createRpcHandler(runtime) {
           }))
         case 'debug.appendProbe':
         return rpcOk(await runtime.appendProbe(payload ?? {}))
+      case 'multimsg.preview':
+        return rpcOk(await runtime.multimsgPreview(payload ?? {}))
+      case 'multimsg.log':
+        await runtime.load()
+        return rpcOk({ log: runtime.multimsg?.log ?? [], config: { followUp: runtime.config.messaging?.followUp ?? null, proactive: runtime.config.proactive ?? null } })
       case 'debug.probe':
         return rpcOk(await runtime.probeAgent(payload ?? {}))
       case 'schedule.get':
@@ -3344,7 +3632,7 @@ export function apply(ctx, rawConfig = {}) {
   ctx.on('session/event', (session, event) => {
     const sessionId = String(session?.id ?? session?.sessionId ?? 'default')
     if (event?.type === 'user/message') {
-      void manager.for(sessionId).load().catch(() => {})
+      void manager.for(sessionId).load().then((runtime) => runtime.noteUserMessage()).catch(() => {})
       return
     }
     if (event?.type !== 'assistant/message') return

@@ -2192,6 +2192,93 @@ class Runtime {
     return nextScene
   }
 
+  /** 实验（受控）：用完整字段拼一条 assistant 消息，验证投影是否接受 */
+  async appendProbe({ sessionId = null, text: body = '', withStream = true, withReplay = true, turnOffset = 1, step = 0 } = {}) {
+    await this.load()
+    const id = String(sessionId ?? '').trim()
+    if (!id) return { ok: false, reason: 'missing-session' }
+    const agents = this.ctx.get?.('agents')
+    let agent = null
+    try { agent = agents?.get?.(id) } catch { agent = null }
+    if (!agent) {
+      const controller = this.ctx.get?.('sessionController')
+      try {
+        const found = controller?.agents?.resolveAgent ? await controller.agents.resolveAgent(id) : undefined
+        agent = found?.agent ?? null
+      } catch (error) {
+        return { ok: false, reason: 'resolve-failed', error: String(error?.message ?? error) }
+      }
+    }
+    if (!agent) return { ok: false, reason: 'no-agent' }
+    const session = agent.session
+    if (!session || typeof session.append !== 'function') return { ok: false, reason: 'no-session-append' }
+    const { randomUUID } = await import('node:crypto')
+    const message = {
+      id: randomUUID(),
+      role: 'assistant',
+      content: [{ type: 'text', text: String(body ?? '') }],
+      source: { kind: 'model', provider: 'plugin', model: 'proactive' },
+    }
+    if (withReplay) {
+      message.source.replayState = { blocks: [{ type: 'text' }] }
+    }
+    const baseTurn = Number(agent?.phase?.lastTurn?.turn ?? agent?.phase?.lastTurn ?? 0) || 0
+    const turn = baseTurn + Number(turnOffset || 0)
+    const payload = {
+      turn,
+      step: Number(step) || 0,
+      message,
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, cacheReadTokens: 0 },
+    }
+    if (withStream) payload.stream = []
+    try {
+      const result = session.append('assistant/message', payload, { surfaceOp: 'append' })
+      return { ok: true, seq: result?.seq ?? result ?? null, turn, messageId: message.id }
+    } catch (error) {
+      return { ok: false, reason: 'append-failed', error: String(error?.message ?? error) }
+    }
+  }
+
+  /** 探针：看看插件能不能摸到当前会话对象（只读，不改任何东西） */
+  async probeAgent({ sessionId = null } = {}) {
+    await this.load()
+    const id = String(sessionId ?? '').trim()
+    const agents = this.ctx.get?.('agents')
+    const report = {
+      hasAgentsService: Boolean(agents),
+      hasGet: typeof agents?.get === 'function',
+      hasResolve: typeof agents?.resolveAgent === 'function',
+      sessionId: id,
+    }
+    let agent = null
+    if (id && typeof agents?.get === 'function') {
+      try { agent = agents.get(id) } catch (error) { report.getError = String(error?.message ?? error) }
+    }
+    if (!agent && id) {
+      const controller = this.ctx.get?.('sessionController')
+      try {
+        const found = controller?.agents?.resolveAgent ? await controller.agents.resolveAgent(id) : undefined
+        agent = found?.agent ?? null
+        report.resolvedVia = found ? 'controller' : 'none'
+      } catch (error) {
+        report.resolveError = String(error?.message ?? error)
+      }
+    }
+    report.hasAgent = Boolean(agent)
+    if (agent) {
+      try { report.agentKeys = Object.keys(agent) } catch { report.agentKeys = null }
+      let session = null
+      try { session = agent.session ?? null } catch { session = null }
+      report.hasSessionProp = Boolean(session)
+      if (session) {
+        try { report.sessionKeys = Object.keys(session) } catch { report.sessionKeys = null }
+        report.hasSessionAppend = typeof session.append === 'function'
+        report.sessionCtor = session?.constructor?.name ?? null
+      }
+    }
+    return report
+  }
+
   /** 读某一天的行程（默认今天）；过去的日期只读也能看 */
   /** 「今天 / 明天 / 后天 / 2026-12-09」→ 具体日期 */
   scheduleEditDate(value, nowMs = Date.now()) {
@@ -2629,7 +2716,11 @@ function createRpcHandler(runtime) {
             chatLimit: Number(payload?.chatLimit) || 50,
             logLimit: Number(payload?.logLimit) || 50,
           }))
-        case 'schedule.get':
+        case 'debug.appendProbe':
+        return rpcOk(await runtime.appendProbe(payload ?? {}))
+      case 'debug.probe':
+        return rpcOk(await runtime.probeAgent(payload ?? {}))
+      case 'schedule.get':
         // 设置页：读今天的行程（可编辑）
         return rpcOk(await runtime.scheduleGet(payload ?? {}))
       case 'schedule.save':

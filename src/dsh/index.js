@@ -2311,7 +2311,16 @@ class Runtime {
     if (!session || typeof session.append !== 'function') return { ok: false, reason: 'no-session-append' }
     const { randomUUID } = await import('node:crypto')
     const phaseTurn = Number(agent?.phase?.turn ?? 0) || 0
-    const turn = Math.max(phaseTurn, Number(this.lastAppendedTurn) || 0) + 1
+    // 新解析出来的 agent，phase.turn 可能是 0，必须再从会话事件里取最大轮次
+    let snapshotTurn = 0
+    try {
+      const snap = typeof session.eventsSnapshot === 'function' ? session.eventsSnapshot() : session.eventsSnapshot
+      for (const event of snap ?? []) {
+        const value = Number(event?.data?.turn ?? 0)
+        if (Number.isFinite(value)) snapshotTurn = Math.max(snapshotTurn, value)
+      }
+    } catch { snapshotTurn = 0 }
+    const turn = Math.max(phaseTurn, snapshotTurn, Number(this.lastAppendedTurn) || 0) + 1
     const step = 1
     const message = {
       id: randomUUID(),

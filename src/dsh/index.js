@@ -2359,8 +2359,14 @@ class Runtime {
   async generateShortLine({ system = '', user = '', maxTokens = 80, timeoutMs = 15000 } = {}) {
     if (!this.complete) return ''
     try {
-      const raw = await this.complete({ system: system || '只输出这一句话，不要解释。', user, maxTokens, timeoutMs })
-      return String(raw ?? '').trim()
+      const request = {
+        system: system || '只输出这一句话，不要解释。',
+        user,
+        maxTokens: Math.max(400, Number(maxTokens) || 0),
+        timeoutMs,
+      }
+      const out = this.completeWithRetry ? await this.completeWithRetry(request) : { raw: await this.complete(request) }
+      return String(out?.raw ?? '').trim()
     } catch {
       return ''
     }

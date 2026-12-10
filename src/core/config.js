@@ -244,7 +244,7 @@ export const DEFAULTS = {
     reluctantDelta: { affection: -0.5, valence: -0.1, dominance: -0.05 },
     // 主回复之后再补一句（真消息，不需要拆分 agent 输出）
     followUp: {
-      enabled: true,
+      enabled: false,
       max: 2,
       gapMinMs: 1500,
       gapMaxMs: 4000,

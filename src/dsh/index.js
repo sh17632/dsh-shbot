@@ -2520,8 +2520,18 @@ class Runtime {
       })
       return { text: acceptOutgoing(raw, { maxChars: proCfg.maxChars }).text ?? raw }
     }
+    let lastLine = String(this.lastAssistantText ?? '').trim()
+    if (!lastLine) {
+      try {
+        const rows = this.chatLog?.length
+          ? this.chatLog
+          : (await readJson(path.join(this.root, this.config.character.id, 'chat-log.json')).catch(() => null)) ?? []
+        const last = [...rows].reverse().find((turn) => String(turn?.her ?? '').trim())
+        lastLine = String(last?.her ?? '').trim().slice(0, 80)
+      } catch { lastLine = '' }
+    }
     const raw = await this.generateShortLine({
-      user: buildFollowUpPrompt({ lastLine: this.lastAssistantText ?? '', topic: topic?.text ?? null, maxChars: followCfg.maxChars }),
+      user: buildFollowUpPrompt({ lastLine, topic: topic?.text ?? null, maxChars: followCfg.maxChars }),
       maxTokens: 90,
     })
     return { text: acceptOutgoing(raw, { maxChars: followCfg.maxChars }).text ?? raw }

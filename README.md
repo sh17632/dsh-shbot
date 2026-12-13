@@ -11,7 +11,7 @@
 - **情绪**：好感 / 信任 / 心情 / 唤醒 / 掌控，五维 + 衰减 + 弹性回归；
 - **判断器**：每轮先决定怎么说——回答/反应/追问/分享、长度、是否联网、是否纠正矛盾、是否联系另一个角色；
 - **互通**：`agents_send` 给另一个会话发消息，对方真的会跑一轮；
-- **会话隔离**：每个 DSH 会话独立的人设、记忆、情绪、设置；
+- **按角色隔离**：每个角色独立的人设、记忆、情绪、设置；同一角色的多个会话共享这些数据，会话 id 只用于补话/打字/互通投递；
 - **本地**：数据在 `~/.dsh/storages/companion`，不上传。
 
 ## 功能
@@ -28,9 +28,9 @@
 ### 设定（canon）
 
 - 模型即兴编出的“她自己世界”的内容；
-- 独立于事实记忆，注入为 `[她的设定]`；
+- 独立于事实记忆，注入为 `[角色设定]`；
 - 与已有设定冲突时进待确认；
-- 涉及用户的内容一律拒绝写入。
+- 用户自己的稳定信息单独存为 `who=user`，注入 `[关于你]`，同 topic 直接覆盖。
 
 ### 情绪
 
@@ -49,16 +49,23 @@
   "mode": "answer | react | ask | share | deflect",
   "demand": "high | some | none",
   "willingness": "high | normal | low",
+  "length": "tiny | short | normal | long",
+  "lines": 1,
   "search": false,
   "closing": false,
   "conflict": false,
+  "conflictWith": "",
+  "scene": "together | remote | unknown",
   "contact": null,
   "replyTo": "",
+  "topic": "",
+  "anchor": -1,
   "reason": "≤10 字"
 }
 ```
 
 - `demand × willingness` 决定长度；
+- `anchor` 指定本轮优先使用的素材编号；
 - `conflict` 检测前后矛盾，避免顺着用户改口；
 - `closing` 只负责"道别时不追问"，其余提问自由交给模型；
 - `contact` / `replyTo` 用于跨会话互通。
@@ -135,6 +142,7 @@ adult:          # 成人向开关（仅提示词）
 
 ## 文档
 
+- [技术细节：调用链、提示词、存储、配置](docs/technical.md)
 - [定位：有记忆和情绪的人](docs/positioning.md)
 - [计划表](docs/plan.md)
 - [实测记录](docs/testing.md)
